@@ -336,7 +336,8 @@
   html[data-family="lcars"][data-theme="lcars25"][data-page="settings"] .top__ctx { --lc-c: var(--lc-5); }
   html[data-family="lcars"][data-theme="lcars25"][data-page="listen"] .top__ctx,
   html[data-family="lcars"][data-theme="lcars25"][data-page="routines"] .top__ctx,
-  html[data-family="lcars"][data-theme="lcars25"][data-page="stats"] .top__ctx { --lc-c: var(--lc-1); }
+  html[data-family="lcars"][data-theme="lcars25"][data-page="stats"] .top__ctx,
+  html[data-family="lcars"][data-theme="lcars25"][data-page="sensors"] .top__ctx { --lc-c: var(--lc-1); }
   html[data-family="lcars"][data-theme="lcars25"][data-page="ai"] .top__ctx,
   html[data-family="lcars"][data-theme="lcars25"][data-page="schedule"] .top__ctx { --lc-c: var(--lc-6); }
   html[data-family="lcars"][data-theme="lcars25"][data-page="labels"] .top__ctx,

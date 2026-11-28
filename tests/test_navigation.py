@@ -59,7 +59,7 @@ def test_rename_hide_and_reorder_show_in_config_and_state(owner_client):
         order = ids(got)
         # Home first, then the groups (Command, Science, Engineering), each in the saved order with pages left out after
         # them; Curate + Audio + Settings last
-        assert order[:4] == ["home", "news", "stats", "music"] and order[-3:] == ["curate", "audio", "settings"]
+        assert order[:4] == ["home", "news", "sensors", "music"] and order[-3:] == ["curate", "audio", "settings"]
         assert order.index("casino") < order.index("house")
         assert set(order) == {p[0] for p in navigation.PAGES}
         pages_ = by_id(got)
@@ -139,7 +139,7 @@ def test_default_groups(owner_client):
     nav = cfg(owner_client)["shared"]
     assert [g["label"] for g in nav["groups"]] == ["Command", "Science", "Engineering"]
     groups = {p["id"]: p["group"] for p in nav["pages"]}
-    assert [i for i in ids(nav["pages"]) if groups[i] == "command"] == ["stats", "news", "music", "schedule", "padd"]       # Fleet, News, Companion, Schedule, PADD
+    assert [i for i in ids(nav["pages"]) if groups[i] == "command"] == ["sensors", "news", "music", "schedule", "padd"]       # Fleet, News, Companion, Schedule, PADD
     assert [i for i in ids(nav["pages"]) if groups[i] == "science"] == ["listen", "media", "casino", "holodeck"]
     assert [i for i in ids(nav["pages"]) if groups[i] == "engineering"] == ["labels", "house", "lab", "controls", "routines", "ai"]
     assert groups["home"] == groups["curate"] == groups["settings"] == ""
@@ -150,7 +150,7 @@ def test_a_set_saved_before_groups_keeps_its_order_within_the_default_groups(own
     db.put_settings(navigation.KEY, {"pages": [{"id": i, "label": "", "phone": True, "rail": True} for i in
                                                ["news", "media", "music", "listen", "casino", "ai", "house", "stats", "labels", "holodeck"]]})
     order = ids(state_nav(owner_client)["pages"])
-    assert order == ["home", "news", "music", "stats", "schedule", "padd", "media", "listen", "casino", "holodeck", "ai", "house", "labels",
+    assert order == ["home", "news", "music", "sensors", "schedule", "padd", "media", "listen", "casino", "holodeck", "ai", "house", "labels",
                      "lab", "controls", "routines", "curate", "audio", "settings"]
 
 

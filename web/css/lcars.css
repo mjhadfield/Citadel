@@ -85,6 +85,7 @@ html[data-family="lcars"] .rail [data-view="routines"] { --lc-c: var(--lc-1); }
 html[data-family="lcars"] .rail [data-view="schedule"] { --lc-c: var(--lc-6); }
 html[data-family="lcars"] .rail [data-view="padd"] { --lc-c: var(--lc-2); }
 html[data-family="lcars"] .rail [data-view="stats"] { --lc-c: var(--lc-1); }
+html[data-family="lcars"] .rail [data-view="sensors"] { --lc-c: var(--lc-1); }
 html[data-family="lcars"] .rail [data-view="curate"] { --lc-c: var(--lc-2); }
 html[data-family="lcars"] .rail [data-view="audio"] { --lc-c: var(--lc-3); }
 html[data-family="lcars"] .rail .rail__settings { --lc-c: var(--lc-5); }

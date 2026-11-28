@@ -38,7 +38,7 @@ GROUPS: tuple[tuple[str, str], ...] = (("command", "Command"), ("science", "Scie
 # group (Ops) keeps its place. Icons match index.html's rail.
 PAGES: tuple[tuple[str, str, bool, bool, str, str], ...] = (
     ("home", "Home", True, False, "home", ""),
-    ("stats", "Fleet", False, True, "fleet", "command"),
+    ("sensors", "Fleet", False, True, "fleet", "command"),
     ("news", "News", True, True, "news", "command"),
     ("music", "Companion", True, True, "disc", "command"),
     ("schedule", "Schedule", True, True, "cal", "command"),

@@ -7,7 +7,6 @@ import { $, $$, esc, gcalUrl, hostUrl, ico, safeUrl, tickClock, tickUptimes, toa
 import { THEMES, currentLook, currentLookV1, currentTheme, family, mode, setMode, setStyle, setTheme, style, stylesForFamily, syncStyles, theme } from './theme.js';
 import * as music from './music.js';
 import * as news from './news.js';
-import * as stats from './stats.js';
 import * as audio from './audio.js';
 import * as controls from './controls.js';
 import * as routines from './routines.js';
@@ -233,6 +232,7 @@ function tellFrames() {
   if (labelsSrcSet) postV2(labelsFrame, labelsOrigin);
   if (holodeckSrcSet) postV2(holodeckFrame, holodeckOrigin);
   if (labSrcSet) postV2(labFrame, labOrigin);
+  if (sensorsSrcSet) postV2(sensorsFrame, sensorsOrigin);
   if (curateSrcSet) postV2(curateFrame, maintenanceOrigin());
 }
 musicFrame.addEventListener('load', tellFrames);
@@ -346,6 +346,20 @@ function setLabSrc() {
   labSrcSet = true;
 }
 labFrame.addEventListener('load', tellFrames);
+
+// And for the Sensors page (Rust Fleet, :8730). Follows Citadel's theme kit v2 like Labels.
+const sensorsFrame = $('#sensors-frame');
+let sensorsSrcSet = false, sensorsOrigin = null;
+function setSensorsSrc() {
+  if (sensorsSrcSet) return;
+  const link = state.links.find(l => l.for_sensors);
+  if (!link) return;
+  const sep = link.url.includes('?') ? '&' : '?';
+  sensorsFrame.src = `${link.url}${sep}citadel_mode=${mode()}&citadel_theme=${theme()}`;
+  try { sensorsOrigin = new URL(link.url).origin; } catch { sensorsOrigin = null; }
+  sensorsSrcSet = true;
+}
+sensorsFrame.addEventListener('load', tellFrames);
 
 // And for the Casino page (Casino World, a link). A Godot game with its own look, so no theme hand-off.
 const casinoFrame = $('#casino-frame');
@@ -479,7 +493,7 @@ $('#readout').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key 
 const FRAME_LOADERS = {
   media: setMediaSrc, music: setMusicSrc, sql: setSqlSrc, ai: setAiSrc,
   house: setHouseSrc, labels: setLabelsSrc, holodeck: setHolodeckSrc,
-  lab: setLabSrc, casino: setCasinoSrc, curate: setCurateSrc,
+  lab: setLabSrc, sensors: setSensorsSrc, casino: setCasinoSrc, curate: setCurateSrc,
 };
 
 // True while renderAll redraws the cards from new state, so LCARS can show which cards' data changed (motion.js); not
@@ -515,11 +529,11 @@ async function pollMonitoring() {
 }
 
 // ---- view router (Home / News / Media / Companion / SQL DB / Music / Casino / Odysseus / House / Stats) --------------------------------------------------------------
-const VIEWS = ['home', 'news', 'media', 'music', 'sql', 'listen', 'casino', 'ai', 'house', 'labels', 'holodeck', 'lab', 'controls', 'routines', 'schedule', 'padd', 'stats', 'curate', 'audio', 'settings'];
+const VIEWS = ['home', 'news', 'media', 'music', 'sql', 'listen', 'casino', 'ai', 'house', 'labels', 'holodeck', 'lab', 'sensors', 'controls', 'routines', 'schedule', 'padd', 'curate', 'audio', 'settings'];
 // While an embedded page is showing, the phone keyboard shrinks the screen (interactive-widget=resizes-content) rather
 // than sliding over it, so the pinned page (dashboard.css, .main:has(...)) ends just above the keyboard and a chat box
 // at the bottom of it stays visible. Only on those pages: Home, News and Music keep the browser's default.
-const FRAME_VIEWS = ['media', 'music', 'sql', 'casino', 'ai', 'house', 'labels', 'holodeck', 'lab', 'curate', 'settings'];
+const FRAME_VIEWS = ['media', 'music', 'sql', 'casino', 'ai', 'house', 'labels', 'holodeck', 'lab', 'sensors', 'curate', 'settings'];
 const viewportMeta = $('meta[name="viewport"]');
 const VIEWPORT = viewportMeta.content;
 // Settings opens inside the dashboard, framed like the embedded pages (it's Citadel's own page, same origin). It loads
@@ -582,7 +596,6 @@ function route() {
   renderTopCtx();
   music.onView(v);                                  // the Music page (music.js) only polls Spotify while it's on screen
   news.onView(v);                                   // the News page (news.js) loads its own stories when shown
-  stats.onView(v);                                  // the Fleet page (stats.js): machine history from the collector on NZXT
   audio.onView(v);                                  // the Audio page (audio.js): the GoXLR, through the hub
   controls.onView(v);                               // the Controls page (controls.js): Home Assistant lights & scenes
   routines.onView(v);                               // the Routines page (routines.js): Home Assistant's routine times

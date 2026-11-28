@@ -57,6 +57,7 @@ NOT_HERE = {
     "labels": ("printer", "ZebraLab is my local thermal label designer and postage printer."),
     "holodeck": ("gamepad", "Holodeck is my local retro games library and browser emulator."),
     "lab": ("bulb", "HomeLab is my Home Assistant smart home controller, on my home network only."),
+    "sensors": ("radar", "Sensors is my local Rust fleet, network, and storage monitor."),
     "curate": ("tag", "Curate is Music Companion's private maintenance tool on my home network."),
     "sql": ("server", "SQL DB is Music Companion's local database explorer on my home network."),
 }

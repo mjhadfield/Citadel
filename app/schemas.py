@@ -59,6 +59,7 @@ class LinkIn(BaseModel):
     for_labels: bool = False            # same idea, for the Labels page (ZebraLab)
     for_holodeck: bool = False          # same idea, for the Holodeck page (retro games emulator)
     for_lab: bool = False               # same idea, for the HomeLab page (Home Assistant)
+    for_sensors: bool = False           # same idea, for the Sensors page (Rust Fleet, :8730)
 
     @field_validator("url")
     @classmethod

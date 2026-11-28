@@ -25,6 +25,7 @@ TARGETS: dict[str, str] = {
     "holodeck": "Holodeck/web/vendor/citadel-kit",
     "zebralab": "ZebraLab/web/vendor/citadel-kit",
     "homeimprovements": "HomeImprovements/web/vendor/citadel-kit",
+    "fleet": "Fleet/web/vendor/citadel-kit",
     "music-site": "MusicDatabase/site/vendor/citadel-kit",
     "music-explore": "MusicDatabase/etl/explore/vendor/citadel-kit",
     "music-maintenance": "MusicDatabase/etl/maintenance/vendor/citadel-kit",
