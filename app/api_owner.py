@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, alerts, appearance, auth, config, db, navigation, notify, procs, schemas, state, wol
+from . import __version__, alerts, appearance, auth, config, db, navigation, notify, procs, profiles, schemas, state, wol
 from .bus import bus
 from .health import Health
 from .widgets import discover
@@ -29,9 +29,9 @@ SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 # ---- live state + events ------------------------------------------------------------------------
 
 @router.get("/state")
-async def owner_state(request: Request):
+async def owner_state(request: Request, profile: str | None = None):
     return await state.owner_state(request.app.state.health, auth.current_device(request), maintenance.attention(request.app.state.scheduler),
-                                   request.app.state.monitor, request.app.state.machines)
+                                   request.app.state.monitor, request.app.state.machines, profile_override=profile)
 
 
 @router.get("/events")
@@ -101,16 +101,22 @@ async def put_alert_settings(body: schemas.AlertSettingsIn):
 
 @router.get("/navigation")
 async def get_navigation(request: Request):
-    return navigation.for_settings(auth.current_device(request)["id"])
+    pids = [p["id"] for p in profiles.list_profiles()]
+    return navigation.for_settings(auth.current_device(request)["id"], pids)
 
 
 @router.put("/navigation")
 async def put_navigation(body: schemas.NavigationIn, request: Request):
     me = auth.current_device(request)["id"]
+    if body.profile_id and not profiles.get_profile(body.profile_id):
+        raise HTTPException(404, "no such profile")
     groups = None if body.groups is None else [g.model_dump() for g in body.groups]
-    navigation.save([p.model_dump() for p in body.pages], me if body.device else None, groups)
+    if body.profile_id:
+        navigation.save([p.model_dump() for p in body.pages], None, groups, profile_id=body.profile_id)
+    else:
+        navigation.save([p.model_dump() for p in body.pages], me if body.device else None, groups)
     notify.config()
-    return navigation.for_settings(me)
+    return navigation.for_settings(me, [p["id"] for p in profiles.list_profiles()])
 
 
 @router.delete("/navigation/device")
@@ -119,7 +125,18 @@ async def forget_device_navigation(request: Request):
     me = auth.current_device(request)["id"]
     navigation.forget(me)
     notify.config()
-    return navigation.for_settings(me)
+    return navigation.for_settings(me, [p["id"] for p in profiles.list_profiles()])
+
+
+@router.delete("/navigation/profile/{profile_id}")
+async def forget_profile_navigation(profile_id: str, request: Request):
+    """This profile goes back to every device's set."""
+    if not profiles.get_profile(profile_id):
+        raise HTTPException(404, "no such profile")
+    me = auth.current_device(request)["id"]
+    navigation.forget_profile(profile_id)
+    notify.config()
+    return navigation.for_settings(me, [p["id"] for p in profiles.list_profiles()])
 
 
 # ---- GoXLR volume (the header's Line out / Vinyl buttons, app/volume.py) -------------------------
@@ -387,13 +404,18 @@ async def get_config(request: Request):
         remote = [{"id": r["id"], "name": r["name"], "address": r["address"], "viewer": r["viewer"], "ssh_user": r["ssh_user"],
                    "always_on": bool(r["always_on"]), "mac": r["mac"]} for r in con.execute("SELECT * FROM remote_hosts ORDER BY sort, id")]
     me = auth.current_device(request)["id"]
+    profs = profiles.list_profiles()
     return {
         "version": __version__, "host": socket.gethostname(), "ip": config.lan_ip(), "public_url": config.public_url(),
         "paths": {"database": str(config.DB_PATH), "data": str(config.DATA_DIR), "projects": str(config.PROJECTS_DIR)},
         "links": links, "projects": projects, "remote": remote,
         "widgets": {wid: {"title": w.title, "settings": w.public_settings(db.get_settings(w.id, w.defaults))} for wid, w in discover().items()},
         "devices": [{**d, "current": d["id"] == me} for d in auth.list_devices() if not d["revoked"]],
-        "screens": state.tv_settings(), "tv_panels": list(schemas.TV_PANELS), "alerts": alerts.settings(), "navigation": navigation.for_settings(me),
+        "profiles": profs,
+        "home_cards": [{"id": i, "label": l} for i, l in profiles.HOME_CARDS],
+        "profile_templates": profiles.TEMPLATE_META,
+        "screens": state.tv_settings(), "tv_panels": list(schemas.TV_PANELS), "alerts": alerts.settings(),
+        "navigation": navigation.for_settings(me, [p["id"] for p in profs]),
         "icons": schemas.ICONS, "streams": {k: v["title"] for k, v in STREAMS.items()}, "colours": ["violet", "silver", "indigo"],
         "appearance": {"styles": appearance.styles(), "migrated_presets": appearance.migrated_presets(),
                        "themes": list(appearance.THEMES), "families": list(appearance.FAMILIES), "modes": list(appearance.MODES),
@@ -976,15 +998,17 @@ async def get_schedule(start: str | None = None, end: str | None = None):
         raise HTTPException(422, str(exc))
 
 
-# ---- devices, screens, pairing -------------------------------------------------------------------
+# ---- devices, profiles, screens, pairing ----------------------------------------------------------
 
 class EnrolIn(BaseModel):
     role: Literal["owner", "kiosk"] = "owner"
     name: str = Field("New device", max_length=60)
+    profile_id: str | None = Field(None, max_length=40)
 
 
-class RenameIn(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
+class DeviceUpdateIn(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=60)
+    profile_id: str | None = Field(None, max_length=40)
 
 
 class PairIn(BaseModel):
@@ -1001,6 +1025,65 @@ def _qr_svg(url: str) -> str:
     return buf.getvalue().decode()
 
 
+@router.get("/profiles")
+async def get_profiles():
+    return profiles.list_profiles()
+
+
+@router.post("/profiles")
+async def create_profile(body: schemas.ProfileCreateIn):
+    data = {k: v for k, v in {
+        "rail": body.rail,
+        "header": body.header.model_dump() if body.header is not None else None,
+        "home": body.home.model_dump() if body.home is not None else None,
+        "look_sync_group": body.look_sync_group,
+    }.items() if v is not None}
+    try:
+        prof = profiles.create_profile(body.name, template=body.template, copy_from=body.copy_from, data=data or None)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    notify.config()
+    return prof
+
+
+@router.put("/profiles/look/{group}")
+async def put_sync_look(group: str, body: schemas.SyncLookIn):
+    try:
+        saved = profiles.set_sync_look(
+            group,
+            body.mode,
+            body.theme,
+            body.style,
+            motion=body.motion,
+            overlay=body.overlay,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    notify.config()
+    return saved
+
+
+@router.put("/profiles/{profile_id}")
+async def update_profile(profile_id: str, body: schemas.ProfileIn):
+    prof = profiles.update_profile(profile_id, body.model_dump())
+    if not prof:
+        raise HTTPException(404, "no such profile")
+    notify.config()
+    return prof
+
+
+@router.delete("/profiles/{profile_id}")
+async def delete_profile(profile_id: str):
+    try:
+        ok = profiles.delete_profile(profile_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if not ok:
+        raise HTTPException(404, "no such profile")
+    notify.config()
+    return {"ok": True}
+
+
 @router.get("/devices")
 async def get_devices(request: Request):
     me = auth.current_device(request)["id"]
@@ -1009,17 +1092,41 @@ async def get_devices(request: Request):
 
 @router.post("/devices/enrol")
 async def new_enrolment(body: EnrolIn):
-    token = auth.create_enrol_token(body.role, body.name)
+    pid = (body.profile_id or "").strip() or None
+    if pid and pid != profiles.DEFAULT_ID and not profiles.get_profile(pid):
+        raise HTTPException(404, "no such profile")
+    token = auth.create_enrol_token(body.role, body.name, profile_id=pid)
     url = f"{config.public_url()}/enrol/{token}"
     return {"url": url, "qr_svg": _qr_svg(url), "expires_in": auth.TOKEN_TTL}
 
 
 @router.patch("/devices/{device_id}")
-async def rename_device(device_id: str, body: RenameIn):
+async def rename_device(device_id: str, body: DeviceUpdateIn):
+    fields: list[str] = []
+    params: list[Any] = []
+    if "name" in body.model_fields_set and body.name is not None:
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(422, "Device name can't be empty")
+        fields.append("name = ?")
+        params.append(name)
+    profile_changed = "profile_id" in body.model_fields_set
+    if profile_changed:
+        pid = (body.profile_id or "").strip() or None
+        if pid == profiles.DEFAULT_ID:
+            pid = None
+        if pid and not profiles.get_profile(pid):
+            raise HTTPException(404, "no such profile")
+        fields.append("profile_id = ?")
+        params.append(pid)
+    if not fields:
+        return {"ok": True}
     with db.db() as con:
-        n = con.execute("UPDATE devices SET name = ? WHERE id = ? AND revoked = 0", (body.name.strip(), device_id)).rowcount
+        n = con.execute(f"UPDATE devices SET {', '.join(fields)} WHERE id = ? AND revoked = 0", (*params, device_id)).rowcount
     if not n:
         raise HTTPException(404, "no such device")
+    if profile_changed:
+        notify.config()
     return {"ok": True}
 
 

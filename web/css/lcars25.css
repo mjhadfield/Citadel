@@ -1648,3 +1648,206 @@ html[data-family="lcars"][data-theme="lcars25"] .ax-meter {
     padding: 6px 14px 12px;
   }
 }
+
+/* ==========================================================================
+   Mirrored LCARS 25 (html[data-family="lcars"][data-theme="lcars25"][data-rail="right"])
+   ========================================================================== */
+@media (min-width: 761px) {
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] {
+    --lcb-arm-segs: linear-gradient(270deg,
+      var(--lcb-elb) 0 5%, transparent 5% calc(5% + 5px),
+      color-mix(in srgb, var(--lc-hd-frame) 45%, transparent) calc(5% + 5px) 40%, transparent 40% calc(40% + 5px),
+      var(--lc-3) calc(40% + 5px) 43%, transparent 43% calc(43% + 5px),
+      var(--lc-hd-2) calc(43% + 5px) calc(100% - var(--lcb-lip) - 5px), transparent calc(100% - var(--lcb-lip) - 5px) calc(100% - var(--lcb-lip)),
+      var(--lc-hd-frame) calc(100% - var(--lcb-lip)) 100%);
+    --lcb-segs-top: linear-gradient(270deg,
+      var(--lc-hd-frame) 0 10%, transparent 10% calc(10% + 5px),
+      color-mix(in srgb, var(--lc-frame) 42%, transparent) calc(10% + 5px) 58%, transparent 58% calc(58% + 5px),
+      var(--lc-4) calc(58% + 5px) 62%, transparent 62% calc(62% + 5px),
+      var(--lc-hd-2) calc(62% + 5px) 86%, transparent 86% calc(86% + 5px),
+      var(--lc-5) calc(86% + 5px) 100%);
+    --lcb-segs-bot: linear-gradient(270deg,
+      var(--lc-hd-3) 0 88px, transparent 88px 93px,
+      color-mix(in srgb, var(--lc-frame) 34%, transparent) 93px calc(100% - 102px), transparent calc(100% - 102px) calc(100% - 97px),
+      var(--lc-hd-frame) calc(100% - 97px) 100%);
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-mode="day"][data-rail="right"] {
+    --lcb-arm-segs: linear-gradient(270deg,
+      var(--lcb-elb) 0 5%, transparent 5% calc(5% + 5px),
+      var(--lc-frame) calc(5% + 5px) 40%, transparent 40% calc(40% + 5px),
+      var(--lc-3) calc(40% + 5px) 43%, transparent 43% calc(43% + 5px),
+      var(--lc-5) calc(43% + 5px) calc(100% - var(--lcb-lip) - 5px), transparent calc(100% - var(--lcb-lip) - 5px) calc(100% - var(--lcb-lip)),
+      var(--lc-frame) calc(100% - var(--lcb-lip)) 100%);
+    --lcb-segs-top: linear-gradient(270deg,
+      var(--lc-frame) 0 10%, transparent 10% calc(10% + 5px),
+      color-mix(in srgb, var(--lc-frame) 65%, transparent) calc(10% + 5px) 58%, transparent 58% calc(58% + 5px),
+      var(--lc-5) calc(58% + 5px) 62%, transparent 62% calc(62% + 5px),
+      var(--lc-3) calc(62% + 5px) 86%, transparent 86% calc(86% + 5px),
+      var(--lc-frame) calc(86% + 5px) 100%);
+    --lcb-segs-bot: linear-gradient(270deg,
+      var(--lc-5) 0 88px, transparent 88px 93px,
+      color-mix(in srgb, var(--lc-frame) 55%, transparent) 93px calc(100% - 102px), transparent calc(100% - 102px) calc(100% - 97px),
+      var(--lc-3) calc(100% - 97px) 100%);
+  }
+
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .shell {
+    grid-template-columns: 1fr var(--lcb-rail);
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .main {
+    --main-pl: 14px; --main-pr: 8px;
+    padding: var(--lcb-pad-top) var(--main-pr) 16px var(--main-pl);
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .top {
+    grid-template-columns: var(--lcb-cap-w) minmax(0, 1fr) auto;
+    padding: 0 calc(var(--lcb-row-inset) - var(--main-pr)) 0 0;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .top::after {
+    left: calc(var(--lcb-cap-w) - 2px);
+    right: calc(-1 * var(--main-pr) - 2px);
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .top::before {
+    left: calc(var(--lcb-cap-w) - 1px);
+    right: auto;
+    background: radial-gradient(circle at 100% 100%, transparent calc(var(--lcb-fil) - .5px), var(--lc-hd-frame) var(--lcb-fil));
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .top__brand,
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .badge-role {
+    grid-column: 1;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .top__brand {
+    border-radius: var(--lcb-r) 0 0 0;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"]:not([data-page="home"]) .top__mid {
+    grid-column: 2 / 4;
+    margin-right: 0;
+    margin-left: calc(var(--lcb-lip) + var(--lcb-row-inset) - 10px);
+    flex-direction: row-reverse;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"][data-page="home"] .top__mid {
+    grid-column: 3;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"][data-page="home"] .top > .readout {
+    grid-column: 2;
+    margin: var(--lcb-gap) 0 0 calc(var(--lcb-lip) + var(--lcb-row-inset) - 10px);
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .top__ctx:not([hidden]) {
+    flex-direction: row-reverse;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .top__acts:not([hidden]) {
+    margin-left: 0; margin-right: auto;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .top__page {
+    border-radius: 13px 4px 4px 13px;
+    padding: 0 12px 0 14px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .shortcuts {
+    flex-direction: row-reverse;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .sc {
+    border-radius: 13px 4px 4px 13px;
+    padding: 0 9px 0 12px;
+    box-shadow: inset -3px 0 0 var(--lc-c, var(--lc-2));
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .sc--menu {
+    border-radius: 4px 13px 13px 4px;
+    box-shadow: none;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .sc--menu[aria-expanded="true"] {
+    border-radius: 13px 13px 0 0;
+  }
+
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail {
+    padding: var(--lcb-pad-top) 23px 14px 8px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail::before {
+    left: auto; right: 10px;
+    border-radius: 2px 3px 8px 2px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail a[data-view="home"] {
+    left: 0; right: 10px;
+    padding: 9px 20px 9px 11px;
+    border-radius: 0 var(--lcb-r) 0 0;
+    align-items: flex-end;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail a[data-view="home"]::before {
+    right: auto; left: 11px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail a[data-view="home"]::after {
+    left: auto; right: calc(100% - 1px);
+    background: radial-gradient(circle at 0% 100%, transparent calc(var(--lcb-fil) - .5px), var(--lcb-elb) var(--lcb-fil));
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail__console:not(:empty) {
+    margin: calc(var(--lcb-core-h) + var(--lcb-gap)) -13px 6px -8px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail__console .vol-btn:last-child {
+    border-radius: 0;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail__console .vol-btn:first-child {
+    border-radius: 15px 0 0 15px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail__console .vol-btn:first-child[aria-expanded="true"] {
+    border-radius: 15px 0 0 0;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail__console .vol-btn:last-child[aria-expanded="true"] {
+    border-radius: 0;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail__console .look-btn[data-theme-menu] {
+    border-radius: 0;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail__console .look-btn:first-child {
+    border-radius: 15px 0 0 15px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail__console .look-group.is-open > .look-btn:first-child {
+    border-radius: 15px 0 0 0;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail__console .look-group.is-open > .look-btn:last-child {
+    border-radius: 0;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail a[data-view]:not([data-view="home"]),
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail a.rail__settings {
+    margin: 0 2px 0 -10px;
+    padding: 0 7px 0 9px;
+    flex-direction: row-reverse;
+    border-radius: 14px 4px 4px 14px;
+    border-left: 0;
+    border-right: 2.5px solid color-mix(in srgb, var(--pc) 60%, transparent);
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail a[data-view]:not([data-view="home"])[aria-current],
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail a.rail__settings[aria-current] {
+    border-right-color: var(--pc);
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail a[data-view]:not([data-view="home"]) .rail__label,
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail a.rail__settings .rail__label {
+    text-align: right;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail .rail__group {
+    margin: 8px 2px 0 -10px;
+    text-align: right;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .rail .spacer::after {
+    text-align: right;
+  }
+
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .view.is-active {
+    padding: 10px 18px 10px 0;
+    background: var(--lcb-segs-bot) 0 100% / calc(100% - var(--lcb-vr)) 3px no-repeat;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .view.is-active:has(> .frame-shell) {
+    padding: 0;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .view.is-active::before {
+    left: auto; right: 2px;
+    transform: scaleX(-1);
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .view.is-active::after {
+    left: 0; right: var(--lcb-vr);
+    border-radius: 1.5px 0 0 1.5px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .view.is-active:has(> .frame-shell)::after {
+    left: 0;
+    border-radius: 1.5px 0 0 1.5px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"][data-rail="right"] .frame-shell {
+    inset: 6px 14px 6px 0;
+  }
+}

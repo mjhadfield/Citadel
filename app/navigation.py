@@ -4,9 +4,10 @@ rail, their order, and the group each sits in on the desktop rail.
 A phone's tab bar has room for a few pages, so the rest go under its More tab. The desktop rail has room for all of
 them, but a page that's never used there can be taken off it too (its address still opens it).
 
-One set is shared by every device. A device can have its own instead (`devices`, keyed by device id), made from a copy
-of the shared one in Settings and dropped again with "Use every device's" or when the device is revoked. Both live in
-the one `navigation` setting: {"pages": [...], "devices": {id: {"pages": [...]}}}.
+One set is shared by every device. A profile (`profiles`, keyed by profile id) or a legacy device (`devices`, keyed by
+device id) can have its own instead, made from a copy of the shared one in Settings and dropped again with
+"Use every device's" or when the profile/device is removed. Both live in the one `navigation` setting:
+{"pages": [...], "profiles": {pid: {"pages": [...]}}, "devices": {id: {"pages": [...]}}}.
 
 Home always comes first, always has a phone tab and always stays on the rail: on LCARS the rail's Home lines up with the
 header, and a phone with no way home would be stuck. Settings stays on the rail too (on desktop there's no header gear
@@ -102,23 +103,40 @@ def _resolve(pages: list[Any] | None, groups: list[Any] | None = None) -> dict[s
 def _raw() -> dict[str, Any]:
     raw = db.get_settings(KEY, {})
     devices = raw.get("devices")
-    return {"pages": raw.get("pages") or [], "groups": raw.get("groups"), "devices": devices if isinstance(devices, dict) else {}}
+    profiles = raw.get("profiles")
+    return {
+        "pages": raw.get("pages") or [],
+        "groups": raw.get("groups"),
+        "devices": devices if isinstance(devices, dict) else {},
+        "profiles": profiles if isinstance(profiles, dict) else {},
+    }
 
 
-def settings(device_id: str | None = None) -> dict[str, Any]:
-    """What a device shows: its own set if it has one, else the shared one. `own` says which."""
+def settings(device_id: str | None = None, profile_id: str | None = None) -> dict[str, Any]:
+    """What a device shows: its profile's set if it has one, else its device set, else the shared one."""
     raw = _raw()
-    own = raw["devices"].get(device_id) if device_id else None
-    src = own or raw
-    return {**_resolve(src["pages"], src.get("groups")), "own": bool(own), "max_label": MAX_LABEL}
+    own_prof = raw["profiles"].get(profile_id) if profile_id else None
+    own_dev = raw["devices"].get(device_id) if device_id and not own_prof else None
+    src = own_prof or own_dev or raw
+    scope = "profile" if own_prof else "device" if own_dev else "shared"
+    return {**_resolve(src["pages"], src.get("groups")), "own": bool(own_prof or own_dev), "scope": scope, "max_label": MAX_LABEL}
 
 
-def for_settings(device_id: str) -> dict[str, Any]:
-    """Settings → Navigation edits both: the shared set, and this device's own (null until it has one)."""
+def for_settings(device_id: str, profile_ids: list[str] | None = None) -> dict[str, Any]:
+    """Settings → Navigation edits the shared set, per-profile sets, and (if present) this device's legacy set."""
     raw = _raw()
     own = raw["devices"].get(device_id)
-    return {"shared": _resolve(raw["pages"], raw["groups"]), "device": _resolve(own["pages"], own.get("groups")) if own else None,
-            "max_label": MAX_LABEL, "max_groups": MAX_GROUPS}
+    prof_sets = {
+        pid: (_resolve(raw["profiles"][pid]["pages"], raw["profiles"][pid].get("groups")) if isinstance(raw["profiles"].get(pid), dict) else None)
+        for pid in (profile_ids or [])
+    }
+    return {
+        "shared": _resolve(raw["pages"], raw["groups"]),
+        "device": _resolve(own["pages"], own.get("groups")) if own else None,
+        "profiles": prof_sets,
+        "max_label": MAX_LABEL,
+        "max_groups": MAX_GROUPS,
+    }
 
 
 def _clean(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -135,14 +153,22 @@ def _clean(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def save(pages: list[dict[str, Any]], device_id: str | None = None, groups: list[dict[str, str]] | None = None) -> None:
-    """The shared set, or (with a device id) that device's own. Without `groups` the set's groups stay as they are (the
-    defaults, for a set that never had any); an empty page list resets the groups too."""
+def save(pages: list[dict[str, Any]], device_id: str | None = None, groups: list[dict[str, str]] | None = None,
+         profile_id: str | None = None) -> None:
+    """The shared set, a profile's own, or (with a device id) that device's own. Without `groups` the set's groups stay
+    as they are (the defaults, for a set that never had any); an empty page list resets the groups too."""
     raw = _raw()
-    old = raw["devices"].get(device_id) or raw if device_id else raw
+    if profile_id:
+        old = raw["profiles"].get(profile_id) or raw
+    elif device_id:
+        old = raw["devices"].get(device_id) or raw
+    else:
+        old = raw
     groups = None if not pages and groups is None else (groups if groups is not None else old.get("groups"))
     entry = {"pages": _clean(pages), **({"groups": _groups(groups)} if groups is not None else {})}
-    if device_id:
+    if profile_id:
+        raw["profiles"][profile_id] = entry
+    elif device_id:
         raw["devices"][device_id] = entry
     else:
         raw.pop("groups", None)
@@ -154,6 +180,15 @@ def forget(device_id: str) -> bool:
     """Back to the shared set: on "Use every device's", and when a device is revoked."""
     raw = _raw()
     if raw["devices"].pop(device_id, None) is None:
+        return False
+    db.put_settings(KEY, raw)
+    return True
+
+
+def forget_profile(profile_id: str) -> bool:
+    """Drop a profile's own navigation set (back to shared)."""
+    raw = _raw()
+    if raw["profiles"].pop(profile_id, None) is None:
         return False
     db.put_settings(KEY, raw)
     return True

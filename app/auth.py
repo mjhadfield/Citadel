@@ -95,15 +95,18 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_enrol_token(role: str = "owner", name: str = "New device", ttl: int = TOKEN_TTL) -> str:
+def create_enrol_token(role: str = "owner", name: str = "New device", ttl: int = TOKEN_TTL, profile_id: str | None = None) -> str:
     if role not in ROLES:
         raise ValueError(f"role must be one of {ROLES}")
     token = secrets.token_urlsafe(24)
+    pid = (profile_id or "").strip() or None
+    if role != "owner" or pid == "default":
+        pid = None
     with db() as con:
         con.execute("DELETE FROM enrol_tokens WHERE expires_at < ? OR used = 1", (int(time.time()),))
         con.execute(
-            "INSERT INTO enrol_tokens (token_hash, role, name, expires_at) VALUES (?, ?, ?, ?)",
-            (_hash(token), role, name.strip()[:60] or "New device", int(time.time()) + ttl),
+            "INSERT INTO enrol_tokens (token_hash, role, name, expires_at, profile_id) VALUES (?, ?, ?, ?, ?)",
+            (_hash(token), role, name.strip()[:60] or "New device", int(time.time()) + ttl, pid),
         )
     return token
 
@@ -112,7 +115,7 @@ def peek_enrol_token(token: str) -> dict[str, Any] | None:
     """Look at a token without consuming it (for the confirm page, so link-preview bots can't burn it)."""
     with db() as con:
         row = con.execute(
-            "SELECT role, name FROM enrol_tokens WHERE token_hash = ? AND used = 0 AND expires_at > ?",
+            "SELECT role, name, profile_id FROM enrol_tokens WHERE token_hash = ? AND used = 0 AND expires_at > ?",
             (_hash(token), int(time.time())),
         ).fetchone()
     return dict(row) if row else None
@@ -128,11 +131,11 @@ def redeem_enrol_token(token: str, user_agent: str = "") -> str | None:
         ).rowcount
         if not claimed:
             return None
-        tok = con.execute("SELECT role, name FROM enrol_tokens WHERE token_hash = ?", (_hash(token),)).fetchone()
+        tok = con.execute("SELECT role, name, profile_id FROM enrol_tokens WHERE token_hash = ?", (_hash(token),)).fetchone()
         device_id = secrets.token_urlsafe(12)
         con.execute(
-            "INSERT INTO devices (id, name, role, user_agent, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
-            (device_id, tok["name"], tok["role"], user_agent[:300], int(time.time()), int(time.time())),
+            "INSERT INTO devices (id, name, role, user_agent, created_at, last_seen, profile_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (device_id, tok["name"], tok["role"], user_agent[:300], int(time.time()), int(time.time()), tok["profile_id"]),
         )
     return make_cookie(device_id)
 
@@ -140,7 +143,7 @@ def redeem_enrol_token(token: str, user_agent: str = "") -> str | None:
 def list_devices() -> list[dict[str, Any]]:
     with db() as con:
         rows = con.execute(
-            "SELECT id, name, role, user_agent, created_at, last_seen, revoked FROM devices ORDER BY created_at"
+            "SELECT id, name, role, user_agent, created_at, last_seen, revoked, profile_id FROM devices ORDER BY created_at"
         ).fetchall()
     return [dict(r) for r in rows]
 

@@ -338,8 +338,10 @@ def clean_gig(g: dict[str, Any]) -> dict[str, Any]:
 
 
 def censor_state(s: dict[str, Any]) -> dict[str, Any]:
+    from app import profiles as _profiles
     s["host"], s["ip"] = "Online demo", ""
-    s["device"] = {"id": 0, "name": "Demo", "role": "owner"}
+    s["device"] = {"id": 0, "name": "Demo", "role": "owner", "profile_id": None}
+    s["profile"] = _profiles.resolve_for_device(None)
     s["links"] = [clean_link(l) for l in s["links"]]
     # no addresses (ports and "this PC only" are harmless), except Companion's page, which is the public copy
     s["projects"] = [{**p, "url": COMPANION_URL if p.get("for_music") else None} for p in s["projects"]]
@@ -458,8 +460,13 @@ def censor_settings(path: str, data: Any) -> Any:
             pr.update(url=REDACTED if pr.get("url") else "", cwd=REDACTED, command=REDACTED,
                       env={k: REDACTED for k in (pr.get("env") or {})})
         d["remote"] = [{**x, "address": REDACTED, "mac": REDACTED if x.get("mac") else "", "ssh_user": REDACTED if x.get("ssh_user") else ""} for x in d.get("remote", [])]
-        d["devices"] = [{**dv, "id": f"demo-{i + 1}", "name": REDACTED, "user_agent": REDACTED, "current": i == 0}
+        d["devices"] = [{**dv, "id": f"demo-{i + 1}", "name": REDACTED, "user_agent": REDACTED, "profile_id": None, "current": i == 0}
                         for i, dv in enumerate(d.get("devices", []))]
+        if "profiles" in d:
+            from app import profiles as _profiles
+            d["profiles"] = [_profiles.resolve_for_device(None)]
+        if isinstance(d.get("navigation"), dict):
+            d["navigation"]["profiles"] = {}
         w = d.get("widgets", {})
         if "bins" in w:
             w["bins"]["settings"]["uprn"] = REDACTED

@@ -4,7 +4,7 @@ import { cards, ui, selectedSlug } from './cards.js';
 import { vinylUi } from './content-cards.js';
 import { Shell } from './shell.js';
 import { $, $$, esc, gcalUrl, hostUrl, ico, safeUrl, tickClock, tickUptimes, toast } from './util.js';
-import { THEMES, currentLook, currentLookV1, currentTheme, family, mode, setMode, setStyle, setTheme, style, stylesForFamily, syncStyles, theme } from './theme.js';
+import { THEMES, applySyncedLook, currentLook, currentLookV1, currentTheme, family, mode, setMode, setStyle, setTheme, style, stylesForFamily, syncStyles, theme } from './theme.js';
 import * as music from './music.js';
 import * as news from './news.js';
 import * as audio from './audio.js';
@@ -431,13 +431,18 @@ function placeDrop(bar, btn) {
   if (!bar || bar.hidden || !btn || !list) return;
   if (bar === styleBar) btn = lookGroup;          // Style hangs from both look buttons
   const props = ['--bm-top', '--bm-left', '--bm-right', '--bm-w', '--bm-col', '--bm-rows'];
-  if (matchMedia('(max-width: 760px)').matches) { props.forEach(p => bar.style.removeProperty(p)); return; }
+  if (matchMedia('(max-width: 760px)').matches) {
+    props.forEach(p => bar.style.removeProperty(p));
+    delete bar.dataset.anchor;
+    return;
+  }
   const z = rail.getBoundingClientRect().width / parseFloat(getComputedStyle(rail).width) || 1;
   const b = btn.getBoundingClientRect(), m = bar.offsetParent.getBoundingClientRect(), cs = getComputedStyle(bar);
   bar.style.setProperty('--bm-top', `${(b.bottom - m.top) / z}px`);   // flush: the panel carries on from the button
   bar.style.setProperty('--bm-left', `${(b.left - m.left) / z}px`);
   bar.style.setProperty('--bm-right', `${(m.right - b.right) / z}px`);
   bar.style.setProperty('--bm-w', `${b.width / z}px`);
+  bar.dataset.anchor = (b.left + b.width / 2 > innerWidth / 2) ? 'right' : 'left';
   const sides = ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((n, k) => n + parseFloat(cs[k]), 0);
   bar.style.setProperty('--bm-col', `${b.width / z - sides}px`);
   const tiles = [...list.children].filter(t => t.offsetParent);
@@ -511,20 +516,112 @@ const FRAME_LOADERS = {
   lab: setLabSrc, sensors: setSensorsSrc, vitals: setVitalsSrc, casino: setCasinoSrc, curate: setCurateSrc,
 };
 
+const urlParams = new URLSearchParams(location.search);
+const profileParam = urlParams.get('profile');
+const railParam = urlParams.get('rail');
+let lastSyncAt = 0;
+let lookPushInFlight = 0;
+
+const VALID_MOTIONS = new Set(['off', 'calm', 'lively']);
+const VALID_OVERLAYS = new Set(['scan', 'none', 'vignette', 'dots', 'bands', 'tint']);
+
+function currentOverlay() {
+  try {
+    const v = localStorage.getItem('lc-overlay') || 'scan';
+    return VALID_OVERLAYS.has(v) ? v : 'scan';
+  } catch {
+    return 'scan';
+  }
+}
+
+function applySyncedOverlay(ov) {
+  if (!ov || !VALID_OVERLAYS.has(ov) || ov === currentOverlay()) return;
+  try { localStorage.setItem('lc-overlay', ov); } catch { /* private window */ }
+  if (ov === 'scan') delete document.documentElement.dataset.lcOverlay;
+  else document.documentElement.dataset.lcOverlay = ov;
+}
+
+function applySyncedMotion(lv) {
+  if (!lv || !VALID_MOTIONS.has(lv) || lv === motion.savedLevel()) return;
+  motion.saveLevel(lv);
+}
+
+function pushLookSync(overrides = {}) {
+  const g = state?.profile?.look_sync_group;
+  if (!g) return Promise.resolve(null);
+  const payload = {
+    mode: overrides.mode ?? mode(),
+    theme: overrides.theme ?? theme(),
+    style: overrides.style ?? style(),
+    motion: overrides.motion ?? motion.savedLevel(),
+    overlay: overrides.overlay ?? currentOverlay(),
+  };
+  lookPushInFlight++;
+  return api.put(`/api/owner/profiles/look/${encodeURIComponent(g)}`, payload)
+    .then(r => { if (r?.updated_at) lastSyncAt = Math.max(lastSyncAt, r.updated_at); return r; })
+    .catch(() => null)
+    .finally(() => { lookPushInFlight = Math.max(0, lookPushInFlight - 1); });
+}
+window.citadelLook = { group: () => state?.profile?.look_sync_group || '', push: pushLookSync };
+
+function applyProfile(prof) {
+  if (!prof) return;
+  const root = document.documentElement;
+  const nextRail = (railParam === 'left' || railParam === 'right') ? railParam : (prof.rail === 'right' ? 'right' : 'left');
+  if (root.dataset.rail !== nextRail) {
+    root.dataset.rail = nextRail;
+    try { localStorage.setItem('rail', nextRail); } catch { /* private window */ }
+  }
+  const h = prof.header || {};
+  const setFlag = (key, show) => { if (show === false) root.dataset[key] = '1'; else delete root.dataset[key]; };
+  setFlag('hideHost', h.show_host);
+  setFlag('hideReadout', h.show_readout);
+  setFlag('hideVolume', h.show_volume);
+  setFlag('hideBookmarks', h.show_bookmarks);
+  try {
+    localStorage.setItem('chrome', JSON.stringify({
+      host: h.show_host !== false,
+      readout: h.show_readout !== false,
+      volume: h.show_volume !== false,
+      bookmarks: h.show_bookmarks !== false,
+    }));
+  } catch { /* private window */ }
+
+  shell.applyLayout(prof.home);
+  if (!lookPushInFlight && prof.look_sync_group && prof.look_sync && prof.look_sync.updated_at > lastSyncAt) {
+    lastSyncAt = prof.look_sync.updated_at;
+    applySyncedLook(prof.look_sync, state?.appearance?.styles);
+    applySyncedMotion(prof.look_sync.motion);
+    applySyncedOverlay(prof.look_sync.overlay);
+  }
+  layoutRail();
+  placeBookmarks();
+  placeStyles();
+}
+
 // True while renderAll redraws the cards from new state, so LCARS can show which cards' data changed (motion.js); not
 // for redraws from opening, filtering or searching a card, or Monitoring's own 2 s poll.
 let freshData = false;
 function renderAll() {
+  applyProfile(state.profile);
   renderShortcuts();
   renderReadout();
   freshData = true;
-  try { cards.forEach(c => renderCard(c.id)); } finally { freshData = false; }
+  try {
+    cards.forEach(c => {
+      if (!shell.cards.get(c.id)?.el.hidden) renderCard(c.id);
+    });
+  } finally { freshData = false; }
   renderAlerts();
   FRAME_LOADERS[lastView]?.();
   renderNav(state.navigation);
   music.onState(state);
   $('#host-label').textContent = `${state.host} · ${location.hostname}`;
-  $('#device-label').textContent = `${state.device.role === 'owner' ? 'Owner' : state.device.role} device`;
+  const prof = state.profile;
+  const baseRole = `${state.device.role === 'owner' ? 'Owner' : state.device.role} device`;
+  const devLabel = $('#device-label');
+  devLabel.textContent = prof && !prof.is_default ? prof.name : baseRole;
+  devLabel.title = prof ? `${state.device.name} · ${prof.name}` : state.device.name;
 }
 
 // The Monitoring tile needs to feel close to real-time — temperatures swing over seconds, not the 30s+ the
@@ -537,6 +634,7 @@ function renderAll() {
 const monVisible = () => ($('#monitoring')?.getClientRects().length ?? 1) > 0;
 async function pollMonitoring() {
   if (!state || document.hidden || VIEWS.includes(location.hash.slice(1)) && location.hash !== '#home') return;   // the tile is on Home only
+  if (state.profile?.header?.show_readout === false && !monVisible()) return;
   try { monitoring = await api.get('/api/owner/monitoring'); } catch { /* keep the last good reading, don't blank the tile over one dropped request */ }
   if (monTicks++ % 15 === 0) pollMachines();
   if (monVisible()) renderCard('monitoring');
@@ -868,7 +966,13 @@ addEventListener('resize', layoutRail);
 addEventListener('resize', () => { placeBookmarks(); placeStyles(); if (monVisible()) renderCard('monitoring'); });
 addEventListener('hashchange', () => requestAnimationFrame(layoutRail));
 document.fonts?.ready.then(layoutRail);
-document.addEventListener('theme:change', () => { tellFrames(); syncLookButtons(); placeLcars(); if (isDropOpen(styleBar)) { styleBar.classList.remove('is-opening'); renderStyles(); placeStyles(); } });
+document.addEventListener('theme:change', e => {
+  tellFrames(); syncLookButtons(); placeLcars();
+  if (isDropOpen(styleBar)) { styleBar.classList.remove('is-opening'); renderStyles(); placeStyles(); }
+  if (e.detail?.user) {
+    pushLookSync({ mode: e.detail.mode, theme: e.detail.theme, style: e.detail.style });
+  }
+});
 phone.addEventListener('change', () => { alertsDrawer(false); moreSheet(false); placeLcars(); });
 try { renderNav(JSON.parse(localStorage.getItem('nav'))); } catch { /* nothing saved on this device yet */ }
 syncLookButtons();
@@ -881,15 +985,16 @@ document.addEventListener('keydown', e => {
   const n = '1234567890'.indexOf(e.key);
   if (n < 0 || document.documentElement.dataset.page !== 'home' || shell.open) return;
   if (e.target.closest('input, textarea, select, [contenteditable], dialog') || $('dialog[open]') || isDropOpen(styleBar)) return;
-  const card = [...shell.cards.values()][n]?.el;
+  const card = shell.visibleCards()[n];
   if (card) { e.preventDefault(); bookmarks(false, true); shell.toggle(card); }
 });
 
 let loading = null, startedSeen = null;
-const wall = new URLSearchParams(location.search).has('wall');   // NZXT's wallpaper (README: NZXT wallpaper)
+const wall = urlParams.has('wall');   // NZXT's / Gaming's desktop wallpaper
 async function load() {
   if (loading) return loading;                       // coalesce bursts of events into one fetch
-  loading = api.get('/api/owner/state').then(s => {
+  const stateUrl = profileParam ? `/api/owner/state?profile=${encodeURIComponent(profileParam)}` : '/api/owner/state';
+  loading = api.get(stateUrl).then(s => {
     // the wallpaper picks up a hub restart's new code by reloading; other pages never reload under you
     if (wall && startedSeen && s.started !== startedSeen) { location.reload(); return; }
     startedSeen = s.started;

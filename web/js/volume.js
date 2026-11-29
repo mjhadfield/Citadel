@@ -106,7 +106,9 @@ function init() {
     const z = zoom(), b = btn.getBoundingClientRect(), m = bar.offsetParent.getBoundingClientRect();
     bar.style.setProperty('--bm-top', `${(b.bottom - m.top) / z}px`);
     bar.style.setProperty('--bm-left', `${(b.left - m.left) / z}px`);
+    bar.style.setProperty('--bm-right', `${(m.right - b.right) / z}px`);
     bar.style.setProperty('--bm-w', `${b.width / z}px`);
+    bar.dataset.anchor = (b.left + b.width / 2 > innerWidth / 2) ? 'right' : 'left';
   }
   function open(id) {
     const c = byId(id);

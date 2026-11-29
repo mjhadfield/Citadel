@@ -7,7 +7,7 @@ import socket
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import __version__, alerts as alert_settings, appearance, config, content, db, navigation, procs
+from . import __version__, alerts as alert_settings, appearance, config, content, db, navigation, procs, profiles
 from .health import Health
 from .machines import Machines
 from .monitor import Monitor, low_disks
@@ -382,18 +382,21 @@ def service_alerts(projects: list[dict[str, Any]], links: list[dict[str, Any]], 
 # ---- the full owner snapshot -------------------------------------------------------------------
 
 async def owner_state(health: Health, device: dict[str, Any], attention: list[dict[str, Any]] | None = None,
-                      monitor: Monitor | None = None, machines: Machines | None = None) -> dict[str, Any]:
+                      monitor: Monitor | None = None, machines: Machines | None = None,
+                      profile_override: str | None = None) -> dict[str, Any]:
     at = now()
     widgets = widgets_state()
     active = await _active_units()
     projects, links = await projects_state(health, active), links_state(health)
+    prof = profiles.resolve_for_device(device, profile_override)
     return {
         "now": at.isoformat(),
         "host": socket.gethostname(),
         "ip": config.lan_ip(),
         "version": __version__,
         "started": STARTED,
-        "device": {"id": device["id"], "name": device["name"], "role": device["role"]},
+        "device": {"id": device["id"], "name": device["name"], "role": device["role"], "profile_id": device.get("profile_id")},
+        "profile": prof,
         "widgets": widgets,
         "projects": projects,
         "links": links,
@@ -402,7 +405,7 @@ async def owner_state(health: Health, device: dict[str, Any], attention: list[di
         # owner only: a sync that keeps failing, or a service that's down, is a thing to know about
         "alerts": alert_settings.visible([*compute_alerts(widgets, at), *service_alerts(projects, links, health, monitor, at), *sync_alerts(widgets, at), *(machines.alerts(at) if machines else []), *(attention or [])]),
         "appearance": {"styles": appearance.styles(), "migrated_presets": appearance.migrated_presets()},
-        "navigation": navigation.settings(device["id"]),
+        "navigation": navigation.settings(device["id"], prof["id"]),
     }
 
 

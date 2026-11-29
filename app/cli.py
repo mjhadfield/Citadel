@@ -19,9 +19,10 @@ def _qr(url: str) -> None:
 
 
 def cmd_enrol(args: argparse.Namespace) -> None:
-    token = auth.create_enrol_token(args.role, args.name)
+    token = auth.create_enrol_token(args.role, args.name, profile_id=args.profile)
     url = f"{config.public_url()}/enrol/{token}"
-    print(f"\nEnrol a device as {args.role!r} ({args.name}). Open this on the device — valid for 15 minutes, one use:\n\n  {url}\n")
+    prof = f", profile {args.profile!r}" if args.profile else ""
+    print(f"\nEnrol a device as {args.role!r} ({args.name}{prof}). Open this on the device — valid for 15 minutes, one use:\n\n  {url}\n")
     _qr(url)
 
 
@@ -31,7 +32,8 @@ def cmd_devices(_: argparse.Namespace) -> None:
         print("No devices enrolled yet. Run: hub enrol")
     for d in rows:
         seen = dt.datetime.fromtimestamp(d["last_seen"]).strftime("%Y-%m-%d %H:%M") if d["last_seen"] else "never"
-        print(f"{d['id']:<18} {d['role']:<6} {d['name']:<24} last seen {seen}{'  [revoked]' if d['revoked'] else ''}")
+        prof = d.get("profile_id") or "default"
+        print(f"{d['id']:<18} {d['role']:<6} {d['name']:<24} [{prof}] last seen {seen}{'  [revoked]' if d['revoked'] else ''}")
 
 
 def cmd_revoke(args: argparse.Namespace) -> None:
@@ -57,6 +59,7 @@ def main(argv: list[str] | None = None) -> None:
     e = sub.add_parser("enrol", help="print a one-time link (and QR) to enrol a device")
     e.add_argument("--role", choices=auth.ROLES, default="owner")
     e.add_argument("--name", default="New device")
+    e.add_argument("--profile", default=None, help="assign an existing profile id to the enrolled device")
     e.set_defaults(fn=cmd_enrol)
     sub.add_parser("devices", help="list enrolled devices").set_defaults(fn=cmd_devices)
     r = sub.add_parser("revoke", help="revoke a device")

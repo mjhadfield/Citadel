@@ -474,7 +474,7 @@ html[data-family="borg"] .hud__seg[aria-pressed="false"] { opacity: .55; }
 
 /* Home card header: concentric target ring node badge (01–10) + stepped crosshair divider to tools */
 html[data-family="borg"] #grid { counter-reset: brg-card; }
-html[data-family="borg"] #grid > .card:not(.ph) { counter-increment: brg-card; }
+html[data-family="borg"] #grid > .card:not(.ph):not([hidden]) { counter-increment: brg-card; }
 html[data-family="borg"] #grid > .card--popout { counter-increment: none; }
 html[data-family="borg"] #grid > .card--popout .card__head::before { display: none; }
 html[data-family="borg"] #grid .card__head { justify-content: flex-start; gap: 10px; padding: 11px 14px 0; }
@@ -906,3 +906,74 @@ html[data-family="borg"] .mx-railnums span { display: block; }
 html[data-family="borg"] .mx-railnums span.is-hi { color: var(--brg-axis); }
 html:not(.mx-railnums) .mx-railnums, html:not([data-family="lcars"]):not([data-family="borg"]) .mx-railnums { display: none; }
 html[data-motion="off"] .mx-bar, html:not([data-family="lcars"]):not([data-family="borg"]) .mx-bar { display: none; }
+
+/* ==========================================================================
+   Mirrored Borg (html[data-family="borg"][data-rail="right"])
+   ========================================================================== */
+@media (min-width: 761px) {
+  html[data-family="borg"][data-rail="right"] .shell { grid-template-columns: 1fr var(--brg-rail); }
+  html[data-family="borg"][data-rail="right"] .main {
+    --main-pl: 24px; --main-pr: 26px;
+    padding: 16px var(--main-pr) 48px var(--main-pl);
+  }
+  html[data-family="borg"][data-rail="right"] .rail {
+    border-right: 0;
+    border-left: 1px solid color-mix(in srgb, var(--brg-frame) 42%, transparent);
+    padding: 16px 0 16px 4px;
+    background:
+      repeating-linear-gradient(0deg, color-mix(in srgb, var(--brg-frame) 6%, transparent) 0 1px, transparent 1px 10px) right / 14px 100% no-repeat,
+      repeating-linear-gradient(90deg, color-mix(in srgb, var(--brg-frame) 5%, transparent) 0 1px, transparent 1px 7px) right / 14px 100% no-repeat,
+      linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 92%, transparent), color-mix(in srgb, var(--bg) 94%, transparent));
+    box-shadow: inset 1px 0 0 color-mix(in srgb, var(--brg-frame) 18%, transparent), -4px 0 24px -10px color-mix(in srgb, var(--brg-frame) 28%, transparent);
+  }
+  html[data-family="borg"][data-rail="right"] .rail::before { left: auto; right: 22px; }
+  html[data-family="borg"][data-rail="right"] .rail__logo { align-self: flex-end; }
+  html[data-family="borg"][data-rail="right"] .rail a[data-view] {
+    flex-direction: row-reverse;
+    margin-left: 0; margin-right: 38px;
+    padding: 0 8px 0 16px;
+    background:
+      linear-gradient(45deg, transparent 5.25px, var(--pl-f) 5.25px) 1px 1px / calc(100% - 2px) calc(100% - 2px) no-repeat,
+      linear-gradient(45deg, transparent 5.66px, var(--pl-b) 5.66px) 0 0 / 100% 100% no-repeat;
+  }
+  html[data-family="borg"][data-rail="right"] .rail a[data-view]::before {
+    left: auto; right: -23px; transform: scaleX(-1);
+  }
+  html[data-family="borg"][data-rail="right"] .rail a[data-view]::after {
+    right: auto; left: 8px;
+  }
+  html[data-family="borg"][data-rail="right"] .rail__group,
+  html[data-family="borg"][data-rail="right"] .rail .spacer::after {
+    margin: 0 19px 0 0; padding: 12px 19px 5px 0; text-align: right;
+    background:
+      linear-gradient(var(--grp-c) 0 0) 100% calc(var(--mid) - 3.5px) / 7px 7px no-repeat,
+      linear-gradient(color-mix(in srgb, var(--grp-c) 60%, transparent) 0 0) calc(100% - 9px) var(--mid) / 8px 1px no-repeat;
+  }
+  html[data-family="borg"][data-rail="right"] .rail .spacer::after { padding-top: 0; }
+  html[data-family="borg"][data-rail="right"] .top::after {
+    left: 0; right: calc(-1 * var(--main-pr));
+    background: linear-gradient(270deg,
+      var(--brg-axis) 0 76px,
+      transparent 76px 82px,
+      color-mix(in srgb, var(--brg-node) 88%, transparent) 82px 240px,
+      transparent 240px 246px,
+      color-mix(in srgb, var(--brg-cyan) 62%, transparent) 246px 340px,
+      color-mix(in srgb, var(--brg-frame) 34%, transparent) 340px 85%,
+      transparent 100%) right center / 100% 2px no-repeat;
+  }
+  html[data-family="borg"][data-rail="right"] .top::before {
+    left: auto; right: calc(-1 * var(--main-pr) - 8px);
+  }
+  html[data-family="borg"][data-rail="right"] .frame-shell {
+    inset: -2px calc(-1 * var(--main-pr)) 0 calc(-1 * var(--main-pl));
+    background: linear-gradient(270deg, var(--brg-axis) 0 60px, var(--brg-node) 60px 45%, color-mix(in srgb, var(--brg-cyan) 40%, transparent));
+    mask: linear-gradient(135deg, transparent calc(var(--c) * .7071), #000 0);
+  }
+  html.brg-boot[data-family="borg"][data-rail="right"] .top::after { transform-origin: right; }
+  html.brg-pulse[data-family="borg"][data-rail="right"] .top::after {
+    background:
+      linear-gradient(270deg, transparent, var(--brg-node), transparent) 140% center / 26% 3px no-repeat,
+      linear-gradient(270deg, var(--brg-axis) 0 76px, transparent 76px 82px, color-mix(in srgb, var(--brg-node) 88%, transparent) 82px 240px,
+        transparent 240px 246px, color-mix(in srgb, var(--brg-cyan) 62%, transparent) 246px 340px, color-mix(in srgb, var(--brg-frame) 34%, transparent) 340px 85%, transparent 100%) right center / 100% 2px no-repeat;
+  }
+}

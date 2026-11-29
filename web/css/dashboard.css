@@ -204,6 +204,11 @@ html.has-bg .frame-shell iframe { background: transparent; }    /* a custom them
     background: linear-gradient(90deg, transparent calc(var(--bm-w, 0px) - 1px), var(--edge-strong) 0) top / 100% 1px no-repeat border-box,
       linear-gradient(var(--accent-wash) 0 0) var(--bg-2);
     clip-path: polygon(0 0, 100% 0, 100% 100%, 12px 100%, 0 calc(100% - 12px)); }
+  .bmbar[data-anchor="right"] { left: auto; right: var(--bm-right, 0);
+    background: linear-gradient(270deg, transparent calc(var(--bm-w, 0px) - 1px), var(--edge-strong) 0) top / 100% 1px no-repeat border-box,
+      linear-gradient(var(--accent-wash) 0 0) var(--bg-2);
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
+  .bmbar[data-anchor="left"] { left: var(--bm-left, 0); right: auto; }
   .bmbar__list { grid-template-columns: none; grid-auto-flow: column; grid-template-rows: repeat(var(--bm-rows, 8), auto); grid-auto-columns: var(--bm-col, 200px); }
   .bmbar__list:not(:has(.bm:not(.bm--top))) + .bmbar__edit { margin-top: 0; }   /* no more than four: just the link */
 }
@@ -348,6 +353,10 @@ html[data-mode="day"] .vol-btn { --vol-fill: color-mix(in srgb, var(--accent) 55
 /* ---- Grid --------------------------------------------------------------- */
 .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); }
 .grid > * { grid-column: span 6; }
+.grid > .card[hidden], .card.is-hidden-flow:not(.is-max) { display: none; }
+@media (min-width: 761px) {
+  .grid > .card[data-wide]:not(.is-max) { grid-column: span 12; }
+}
 
 /* ---- Clock card --------------------------------------------------------- */
 .clock__time { font-family: var(--font-mono); font-size: 46px; line-height: 1; letter-spacing: .02em; color: var(--silver-hi); }
@@ -727,19 +736,15 @@ body.has-max::before { content: ""; position: fixed; inset: 0; z-index: 80; back
   #view-home.is-active #alerts { flex: none; }
   #view-home.is-active #grid { flex: 1; min-height: 0; }
   .grid {
-    min-height: 0; grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, .95fr);
-    grid-template-areas:
-      "now   now   now   gig    gig    gig    diary  diary  diary  remote remote remote"
-      "rel   rel   rel   rel    vin    vin    vin    vin    radar  radar  radar  radar"
-      "proj  proj  proj  proj   launch launch launch launch sys    sys    sys    sys";
+    min-height: 0;
+    grid-template-rows: var(--grid-rows, minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, .95fr));
   }
   .grid > * { grid-column: auto; min-height: 0; }
-  .a-now { grid-area: now; } .a-gig { grid-area: gig; } .a-diary { grid-area: diary; } .a-remote { grid-area: remote; }
-  .a-rel { grid-area: rel; } .a-vin { grid-area: vin; } .a-radar { grid-area: radar; }
-  .a-proj { grid-area: proj; } .a-launch { grid-area: launch; } .a-sys { grid-area: sys; }
+  .grid > .card:not(.is-max):not([hidden]) { grid-row: var(--g-row, auto); grid-column: var(--g-col, span 4); min-height: 0; }
+  .grid > .ph { grid-row: var(--g-row, auto); grid-column: var(--g-col, span 4); min-height: 0; }
   .card__in { min-height: 0; }
   .card__body { overflow: auto; min-height: 0; }
-  .card.is-max { grid-area: auto; }
+  .card.is-max { grid-area: auto; grid-row: auto; grid-column: auto; }
 }
 
 
@@ -826,8 +831,8 @@ body.has-max::before { content: ""; position: fixed; inset: 0; z-index: 80; back
 .card.is-max .tiles { grid-auto-rows: auto; flex: none; }
 
 @media (min-width: 1800px) and (min-height: 860px) {
-  /* Launchpad: fixed 3-column grid (3x3 = 9 tiles compact); natural tile height, body scrolls like other cards */
-  .a-launch .tiles { grid-template-columns: repeat(3, 1fr); }
+  /* Launchpad: adaptive columns (3x3 at 4-col width, scales wider if given more columns) */
+  .a-launch .tiles { grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); }
   .a-launch .tile, .a-remote .tile { padding: 14px 16px; }
 }
 
@@ -1107,3 +1112,60 @@ body.has-max::before { content: ""; position: fixed; inset: 0; z-index: 80; back
 .mon-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 18px 44px; align-items: start; }
 .mon-cols > div > .mon-section:first-child { margin-top: 0; }
 @media (max-width: 760px) { .mon-cols { grid-template-columns: minmax(0, 1fr); } }
+
+/* ==========================================================================
+   Per-profile header visibility toggles (app.js applyProfile / theme-init.js)
+   ========================================================================== */
+html[data-hide-host] #host-label { display: none; }
+html[data-hide-readout] #readout { display: none !important; }
+html[data-hide-volume] #vol-group, html[data-hide-volume] #vol-bar { display: none !important; }
+html[data-hide-bookmarks] #shortcuts, html[data-hide-bookmarks] #bm-bar { display: none !important; }
+
+/* ==========================================================================
+   Mirrored desktop shell (html[data-rail="right"]): rail on right, header mirrored
+   Used for Gaming's left monitor (DP-1) meeting DP-2 in the middle.
+   ========================================================================== */
+@media (min-width: 761px) {
+  html[data-rail="right"] .shell { grid-template-columns: 1fr 88px; }
+  html[data-rail="right"] .rail {
+    grid-column: 2; grid-row: 1;
+    border-right: 0; border-left: 1px solid var(--edge);
+  }
+  html[data-rail="right"] .main { grid-column: 1; grid-row: 1; }
+  html[data-rail="right"] .rail a[aria-current]::before { left: auto; right: -14px; }
+
+  html[data-family="citadel"][data-rail="right"] .shell { grid-template-columns: 1fr 152px; }
+  html[data-family="citadel"][data-rail="right"] .rail { padding: 18px 12px 18px 10px; }
+  html[data-family="citadel"][data-rail="right"] .rail a[data-view] {
+    flex-direction: row-reverse; padding: 0 10px 0 8px;
+  }
+  html[data-family="citadel"][data-rail="right"] .rail a[data-view] .i {
+    clip-path: polygon(6px 0, 100% 0, 100% 100%, 0 100%, 0 6px);
+  }
+  html[data-family="citadel"][data-rail="right"] .rail a[data-group]:not([data-group=""])::before {
+    left: auto; right: 0;
+  }
+  html[data-family="citadel"][data-rail="right"] .rail a[data-view][aria-current] {
+    background: linear-gradient(270deg, var(--accent-wash), transparent 85%);
+  }
+  html[data-family="citadel"][data-rail="right"] .rail__group,
+  html[data-family="citadel"][data-rail="right"] .rail .spacer::after {
+    padding: 12px 12px 5px 0; text-align: right;
+    background:
+      linear-gradient(color-mix(in srgb, var(--grp-c) 55%, transparent) 0 0) 100% var(--mid) / 6px 1px no-repeat,
+      linear-gradient(color-mix(in srgb, var(--grp-c) 55%, transparent) 0 0) 100% var(--mid) / 1px 100% no-repeat;
+  }
+  html[data-family="citadel"][data-rail="right"] .rail .spacer::after { padding-top: 0; }
+
+  html[data-rail="right"] .top,
+  html[data-rail="right"] .top__brand,
+  html[data-rail="right"] .top__right,
+  html[data-rail="right"] .shortcuts { flex-direction: row-reverse; }
+  html[data-rail="right"] .shortcuts {
+    mask-image: linear-gradient(270deg, #000 calc(100% - 16px), transparent);
+  }
+  html[data-family="citadel"][data-rail="right"][data-page="home"] .readout { margin: 0 auto 0 4px; }
+  html[data-family="citadel"][data-rail="right"] .frame-shell {
+    mask: linear-gradient(135deg, transparent calc(var(--chamfer) * .7071), #000 0);
+  }
+}

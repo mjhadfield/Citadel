@@ -18,8 +18,69 @@ export class Shell {
     this.cards = new Map();
     this.open = null;          // the expanded card element, if any
     this.placeholder = null;   // keeps its slot in the grid while it is expanded
+    this.lastLayoutKey = '';
     defs.forEach(def => this.#build(def));
     this.#bind();
+  }
+
+  /** Apply a profile's Home grid rows/spans and card visibility/order. */
+  applyLayout(home) {
+    if (!home?.rows?.length) return;
+    const key = JSON.stringify(home);
+    if (key === this.lastLayoutKey) return;
+    this.lastLayoutKey = key;
+
+    this.grid.style.setProperty('--grid-rows', home.rows.map(r => `minmax(0, ${Number(r.height) || 1}fr)`).join(' '));
+    const placed = new Set();
+    const mount = el => {
+      if (this.open === el && this.placeholder) this.grid.append(this.placeholder, el);
+      else this.grid.append(el);
+    };
+
+    home.rows.forEach((row, idx) => {
+      const rNum = idx + 1;
+      let colStart = 1;
+      for (const slot of row.cards || []) {
+        const c = this.cards.get(slot.id);
+        if (!c || placed.has(slot.id)) continue;
+        placed.add(slot.id);
+        const span = Math.max(1, Math.min(12, Number(slot.computed_span ?? slot.span) || 4));
+        c.el.hidden = false;
+        c.el.classList.remove('card--popout', 'is-hidden-flow');
+        c.el.style.setProperty('--g-row', String(rNum));
+        c.el.style.setProperty('--g-col', `${colStart} / span ${span}`);
+        if (span >= 8) c.el.dataset.wide = '1';
+        else delete c.el.dataset.wide;
+        mount(c.el);
+        if (this.open === c.el && this.placeholder) {
+          this.placeholder.style.setProperty('--g-row', String(rNum));
+          this.placeholder.style.setProperty('--g-col', `${colStart} / span ${span}`);
+        }
+        colStart += span;
+      }
+    });
+
+    for (const [id, c] of this.cards) {
+      if (placed.has(id)) continue;
+      c.el.style.removeProperty('--g-row');
+      c.el.style.removeProperty('--g-col');
+      delete c.el.dataset.wide;
+      if (id === 'monitoring') {
+        c.el.classList.add('card--popout');
+        c.el.classList.toggle('is-hidden-flow', !home.show_monitoring_card);
+        c.el.hidden = false;
+      } else {
+        if (this.open === c.el) this.toggle(c.el);
+        c.el.hidden = true;
+      }
+      mount(c.el);
+    }
+    this.clip();
+  }
+
+  /** Visible numbered Home cards in visual order (for 1-9/0 keyboard shortcuts). */
+  visibleCards() {
+    return [...this.grid.children].filter(el => el.classList.contains('card') && !el.classList.contains('ph') && !el.hidden && !el.classList.contains('card--popout'));
   }
 
   #build(def) {

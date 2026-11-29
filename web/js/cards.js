@@ -396,8 +396,10 @@ function system(s) {
   if (!w.data?.disks) return { meta: '', body: empty('chip', 'Reading host…', w.error || '') };
   const d = w.data;
   const disks = d.disks.map(k => bar(k.name, k.mount, `${bytes(k.used)} / ${bytes(k.size)}`, k.percent, k.percent >= 85)).join('');
+  const showHost = s.profile?.header?.show_host !== false;
+  const label = showHost ? `${esc(d.host)} · ${esc(s.ip)}` : `${d.disks.length} drive${d.disks.length === 1 ? '' : 's'}`;
   return {
-    meta: `${esc(d.host)} · ${esc(s.ip)}${staleChip(w)}`,
+    meta: `${label}${staleChip(w)}`,
     body: disks,
   };
 }

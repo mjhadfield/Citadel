@@ -399,7 +399,7 @@ html[data-family="lcars"] .card .card__head .meta, html[data-family="lcars"] .ca
 
 /* Home card header: number badge (CSS counter, 01–10, the same order keys 1–0 open), label, a rule, the meta, round buttons */
 html[data-family="lcars"] #grid { counter-reset: lc-card; }
-html[data-family="lcars"] #grid > .card:not(.ph) { counter-increment: lc-card; }
+html[data-family="lcars"] #grid > .card:not(.ph):not([hidden]) { counter-increment: lc-card; }
 html[data-family="lcars"] #grid > .card--popout { counter-increment: none; }      /* Monitoring: not one of the numbered tiles */
 html[data-family="lcars"] #grid > .card--popout .card__head::before { display: none; }
 html[data-family="lcars"] #grid .card__head { justify-content: flex-start; gap: 10px; padding: 12px 14px 0; }
@@ -1081,3 +1081,109 @@ html[data-family="lcars"][data-lc-overlay="bands"] body::before {
 html[data-family="lcars"][data-lc-overlay="bands"][data-motion="off"] body::before { animation: none; }
 @keyframes lc-bands { to { transform: translateY(240px); } }
 @media (prefers-reduced-motion: reduce) { html[data-family="lcars"][data-lc-overlay="bands"] body::before { animation: none; } }
+
+/* ==========================================================================
+   Mirrored Classic LCARS (html[data-family="lcars"][data-rail="right"])
+   ========================================================================== */
+@media (min-width: 761px) {
+  html[data-family="lcars"][data-rail="right"] .shell { grid-template-columns: 1fr var(--lc-rail); }
+  html[data-family="lcars"][data-rail="right"] .main {
+    --main-pl: 14px; --main-pr: var(--lc-gut);
+    padding-left: var(--main-pl); padding-right: var(--main-pr);
+  }
+  html[data-family="lcars"][data-rail="right"] .top::before,
+  html[data-family="lcars"][data-rail="right"] .view.is-active::before {
+    left: auto; right: calc(-1 * var(--lc-gut));
+    border-left-width: 0; border-right-width: var(--lc-line);
+  }
+  html[data-family="lcars"][data-rail="right"] .top::before {
+    border-bottom-left-radius: 0; border-bottom-right-radius: var(--lc-r);
+  }
+  html[data-family="lcars"][data-rail="right"] .view.is-active::before {
+    border-top-left-radius: 0; border-top-right-radius: var(--lc-r);
+    border-right-color: color-mix(in srgb, var(--lc-frame) 45%, transparent);
+  }
+  html[data-family="lcars"][data-mode="day"][data-rail="right"] .view.is-active::before {
+    border-right-color: color-mix(in srgb, var(--lc-frame) 70%, transparent);
+  }
+  html[data-family="lcars"][data-rail="right"] .top::after,
+  html[data-family="lcars"][data-rail="right"] .view.is-active::after {
+    left: 0; right: calc(var(--lc-r) - var(--lc-gut) + var(--lc-line));
+    border-radius: 3px 0 0 3px;
+  }
+  html[data-family="lcars"][data-rail="right"] .top::after {
+    background: linear-gradient(270deg,
+      color-mix(in srgb, var(--lc-1) 60%, transparent) 0 22%, transparent 0 calc(22% + 5px),
+      color-mix(in srgb, var(--lc-4) 55%, transparent) 0 27%, transparent 0 calc(27% + 5px),
+      color-mix(in srgb, var(--lc-3) 55%, transparent) 0 78%, transparent 0 calc(78% + 5px),
+      color-mix(in srgb, var(--lc-5) 55%, transparent) 0 82%, transparent 0 calc(82% + 5px),
+      color-mix(in srgb, var(--lc-2) 55%, transparent) 0);
+  }
+  html[data-family="lcars"][data-rail="right"] { --lc-segs-body: linear-gradient(270deg,
+    color-mix(in srgb, var(--lc-1) 60%, transparent) 0 10%, transparent 0 calc(10% + 5px),
+    color-mix(in srgb, var(--lc-2) 55%, transparent) 0 58%, transparent 0 calc(58% + 5px),
+    color-mix(in srgb, var(--lc-4) 55%, transparent) 0 62%, transparent 0 calc(62% + 5px),
+    color-mix(in srgb, var(--lc-3) 55%, transparent) 0 86%, transparent 0 calc(86% + 5px),
+    color-mix(in srgb, var(--lc-5) 55%, transparent) 0); }
+  html[data-family="lcars"][data-mode="day"][data-rail="right"] .top::after {
+    background: linear-gradient(270deg,
+      var(--lc-frame) 0 22%, transparent 0 calc(22% + 5px),
+      var(--lc-5) 0 27%, transparent 0 calc(27% + 5px),
+      color-mix(in srgb, var(--lc-frame) 70%, transparent) 0 78%, transparent 0 calc(78% + 5px),
+      var(--lc-3) 0 82%, transparent 0 calc(82% + 5px),
+      var(--lc-frame) 0);
+  }
+  html[data-family="lcars"][data-mode="day"][data-rail="right"] { --lc-segs-body: linear-gradient(270deg,
+    var(--lc-frame) 0 10%, transparent 0 calc(10% + 5px),
+    color-mix(in srgb, var(--lc-frame) 70%, transparent) 0 58%, transparent 0 calc(58% + 5px),
+    var(--lc-5) 0 62%, transparent 0 calc(62% + 5px),
+    color-mix(in srgb, var(--lc-frame) 70%, transparent) 0 86%, transparent 0 calc(86% + 5px),
+    var(--lc-3) 0); }
+  html[data-family="lcars"][data-rail="right"] .frame-shell {
+    inset: calc(var(--lc-line) - var(--lc-body-gap)) calc(var(--lc-line) - var(--lc-gut)) 0 calc(-1 * var(--main-pl));
+    mask:
+      radial-gradient(circle at 0% 100%, #000 calc(var(--lc-in) - .5px), transparent var(--lc-in)) top right / var(--lc-in) var(--lc-in) no-repeat,
+      linear-gradient(#000 0 0) top left / calc(100% - var(--lc-in)) var(--lc-in) no-repeat,
+      linear-gradient(#000 0 0) bottom / 100% calc(100% - var(--lc-in)) no-repeat;
+  }
+  html[data-family="lcars"][data-rail="right"] .view.is-active:has(> .frame-shell)::after {
+    left: calc(-1 * var(--main-pl)); right: calc(var(--lc-r) - var(--lc-gut) + var(--lc-line)); border-radius: 0;
+  }
+
+  /* Classic LCARS header & rail */
+  html[data-family="lcars"][data-theme="lcars"][data-rail="right"] .top__brand { order: 1; }
+  html[data-family="lcars"][data-theme="lcars"][data-rail="right"] .top__right { order: 2; }
+  html[data-family="lcars"][data-theme="lcars"][data-rail="right"] .top__mid { order: 3; }
+  html[data-family="lcars"][data-rail="right"] .rail a[data-view],
+  html[data-family="lcars"][data-rail="right"] .rail a.rail__settings {
+    margin-left: 0; margin-right: 2px;
+  }
+  html[data-family="lcars"][data-rail="right"] .rail a::after {
+    border-left-width: 1px; border-right-width: 3px; border-radius: 0 var(--r) var(--r) var(--r);
+    background:
+      linear-gradient(to bottom right, transparent calc(50% - .7px), var(--hl) calc(50% - .7px) calc(50% + .7px), transparent calc(50% + .7px)) top left / var(--c) var(--c) no-repeat border-box,
+      linear-gradient(var(--fill), var(--fill)) padding-box,
+      linear-gradient(270deg, var(--lit) 0, var(--lit) var(--r), var(--hl) calc(var(--r) + 36px)) border-box;
+    clip-path: polygon(var(--c) 0, 100% 0, 100% 100%, 0 100%, 0 var(--c));
+    transform-origin: right center;
+  }
+  html[data-family="lcars"][data-rail="right"] .rail a[aria-current]::before {
+    left: auto; right: -11px; border-radius: 4px 0 0 4px;
+  }
+  html[data-family="lcars"][data-theme="lcars"][data-rail="right"] .rail a[data-view] {
+    flex-direction: row-reverse; padding: 0 14px 0 12px;
+  }
+  html[data-family="lcars"][data-theme="lcars"][data-rail="right"] .rail .rail__group,
+  html[data-family="lcars"][data-theme="lcars"][data-rail="right"] .rail .spacer {
+    flex-direction: row-reverse;
+  }
+  html[data-family="lcars"][data-theme="lcars"][data-rail="right"] .rail .rail__group::before,
+  html[data-family="lcars"][data-theme="lcars"][data-rail="right"] .rail .spacer::before {
+    border-radius: 0 3px 3px 0;
+  }
+  html.lc-boot[data-family="lcars"][data-rail="right"] .top::after,
+  html.lc-boot[data-family="lcars"][data-rail="right"] .view.is-active::after,
+  html.lc-boot[data-family="lcars"][data-rail="right"] .shortcuts .sc,
+  html.lc-boot[data-family="lcars"][data-rail="right"] .look-btn,
+  html.lc-boot[data-family="lcars"][data-rail="right"] .top .alert { transform-origin: right center; }
+}

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -213,9 +214,20 @@ def _page(name: str) -> FileResponse:
     return FileResponse(config.WEB_DIR / name, headers={"Cache-Control": "no-cache"})
 
 
+DESK_SLOT_RE = re.compile(r"^[a-z0-9-]{1,24}$")
+
+
 @app.get("/", include_in_schema=False)
 async def index(request: Request):
     # One URL for everyone: owners get the dashboard, paired screens get the TV view, anyone else the guest page.
+    return _page({"owner": "index.html", "kiosk": "tv.html"}.get(auth.role_of(request), "guest.html"))
+
+
+@app.get("/desk/{slot}", include_in_schema=False)
+async def desk_slot(slot: str, request: Request):
+    # Distinct URL paths give Brave app windows distinct Wayland wmclasses (e.g. DP-1 /desk/left vs DP-2 /).
+    if not DESK_SLOT_RE.match(slot):
+        raise HTTPException(404, "no such desk")
     return _page({"owner": "index.html", "kiosk": "tv.html"}.get(auth.role_of(request), "guest.html"))
 
 

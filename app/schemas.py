@@ -253,16 +253,81 @@ class NavGroupIn(BaseModel):
 class NavigationIn(BaseModel):
     """Settings → Navigation: every page in its new order, with its name ("" = the default), whether phones get a tab,
     whether the desktop rail shows it and its rail group; and the rail's groups in order (None = leave them as they are).
-    `device` saves it as this device's own set instead of every device's."""
+    `profile_id` saves it for that profile; `device` saves it as this device's own legacy set instead."""
     pages: list[NavPageIn] = Field(max_length=30)
     groups: list[NavGroupIn] | None = Field(None, max_length=8)
     device: bool = False
+    profile_id: str | None = Field(None, max_length=40)
 
     @field_validator("pages")
     @classmethod
     def _unique(cls, v: list[NavPageIn]) -> list[NavPageIn]:
         seen: set[str] = set()
         return [p for p in v if not (p.id in seen or seen.add(p.id))]
+
+
+class HomeCardSlotIn(BaseModel):
+    id: str = Field(min_length=1, max_length=24)
+    span: int = Field(0, ge=0, le=12)
+
+
+class HomeRowIn(BaseModel):
+    height: float = Field(1.0, ge=0.5, le=2.5)
+    cards: list[HomeCardSlotIn] = Field(min_length=1, max_length=6)
+
+
+class ProfileHeaderIn(BaseModel):
+    show_host: bool = True
+    show_readout: bool = True
+    show_volume: bool = True
+    show_bookmarks: bool = True
+
+
+class ProfileHomeIn(BaseModel):
+    rows: list[HomeRowIn] = Field(min_length=1, max_length=4)
+    show_monitoring_card: bool = True
+
+
+class ProfileIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    rail: Literal["left", "right"] = "left"
+    header: ProfileHeaderIn = Field(default_factory=ProfileHeaderIn)
+    home: ProfileHomeIn
+    look_sync_group: str = Field("", max_length=32)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Profile name is required.")
+        return s
+
+
+class ProfileCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    template: str | None = Field(None, max_length=32)
+    copy_from: str | None = Field(None, max_length=40)
+    rail: Literal["left", "right"] | None = None
+    header: ProfileHeaderIn | None = None
+    home: ProfileHomeIn | None = None
+    look_sync_group: str | None = Field(None, max_length=32)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Profile name is required.")
+        return s
+
+
+class SyncLookIn(BaseModel):
+    mode: Literal["day", "night"]
+    theme: Literal["citadel", "lcars", "lcars25", "borg"]
+    style: str = Field("standard", min_length=1, max_length=40)
+    motion: Literal["off", "calm", "lively"] | None = None
+    overlay: Literal["scan", "none", "vignette", "dots", "bands", "tint"] | None = None
 
 
 class ScreensIn(BaseModel):

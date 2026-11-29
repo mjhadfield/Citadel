@@ -42,6 +42,19 @@ try {
   r.dataset.mode = m;
   r.dataset.theme = t;
   r.dataset.family = f;
+  // Rail side (?rail= override -> cached profile rail -> left) and cached header visibility flags before first paint
+  var qpRail = new URLSearchParams(location.search).get('rail');
+  var rail = qpRail === 'right' || qpRail === 'left' ? qpRail : (ls.getItem('rail') === 'right' ? 'right' : 'left');
+  r.dataset.rail = rail;
+  try {
+    var ch = JSON.parse(ls.getItem('chrome') || 'null');
+    if (ch && typeof ch === 'object') {
+      if (ch.host === false) r.dataset.hideHost = '1';
+      if (ch.readout === false) r.dataset.hideReadout = '1';
+      if (ch.volume === false) r.dataset.hideVolume = '1';
+      if (ch.bookmarks === false) r.dataset.hideBookmarks = '1';
+    }
+  } catch (e) {}
   // LCARS and Borg boot from the first paint so nothing flashes before animating in; app.js clears the class once filled
   if (f === 'lcars') r.classList.add('lc-boot');
   else if (f === 'borg') r.classList.add('brg-boot');

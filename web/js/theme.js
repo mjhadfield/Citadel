@@ -116,22 +116,22 @@ export function applySpec(spec = storedSpec(), m = mode(), t = theme()) {
   root.classList.toggle('no-glow', !h.glow);
 }
 
-const changed = () => document.dispatchEvent(new CustomEvent('theme:change', {
-  detail: { mode: mode(), theme: theme(), family: family(), style: style() },
+const changed = (user = false) => document.dispatchEvent(new CustomEvent('theme:change', {
+  detail: { mode: mode(), theme: theme(), family: family(), style: style(), user },
 }));
 
 // Other pages on this origin (Settings iframe, open tabs) follow changes straight away.
 addEventListener('storage', e => {
   if (e.key !== null && ![MODE_KEY, THEME_KEY, STYLE_KEY, SPEC_KEY].includes(e.key)) return;
   applySpec();
-  changed();
+  changed(false);
 });
 
 /** Switch this device between Day and Night. */
 export function setMode(m) {
   store.set(MODE_KEY, m === 'day' ? 'day' : 'night');
   applySpec();
-  changed();
+  changed(true);
 }
 
 /** Switch this device's theme ('citadel' | 'lcars' | 'lcars25' | 'borg').
@@ -162,12 +162,12 @@ export function setTheme(themeId, customs = []) {
   store.set(SPEC_KEY, nextSpec ? JSON.stringify(nextSpec) : null);
   rememberFamilyStyle(nextFam, nextStyleKey);
   applySpec();
-  changed();
+  changed(true);
 }
 
 /** Switch this device's style within the current theme's family.
  * Accepts a built-in style id ('standard', 'com', ...), 'c:<custom id>', or a raw custom id. */
-export function setStyle(styleId, customs = []) {
+export function setStyle(styleId, customs = [], user = true) {
   const fam = family();
   let key = styleId || 'standard';
   if (!key.startsWith('c:') && !builtinStyle(fam, key) && customs.some(x => x.id === key && normFamily(x.family) === fam)) {
@@ -178,7 +178,25 @@ export function setStyle(styleId, customs = []) {
   store.set(SPEC_KEY, spec ? JSON.stringify(spec) : null);
   rememberFamilyStyle(fam, resolvedKey);
   applySpec();
-  changed();
+  changed(user);
+}
+
+/** Apply a server-synced {mode, theme, style} update from a profile's look sync group without echoing back. */
+export function applySyncedLook(syncLook, customs = []) {
+  if (!syncLook) return false;
+  const nextMode = syncLook.mode === 'day' ? 'day' : 'night';
+  const nextTheme = normTheme(syncLook.theme);
+  const nextFam = familyOf(nextTheme);
+  const resolved = resolveStyleChoice(nextFam, syncLook.style || 'standard', customs);
+  if (mode() === nextMode && theme() === nextTheme && style() === resolved.key) return false;
+  store.set(MODE_KEY, nextMode);
+  store.set(THEME_KEY, nextTheme);
+  store.set(STYLE_KEY, resolved.key);
+  store.set(SPEC_KEY, resolved.spec ? JSON.stringify(resolved.spec) : null);
+  rememberFamilyStyle(nextFam, resolved.key);
+  applySpec();
+  changed(false);
+  return true;
 }
 
 /** After the server's custom styles arrive: migrate any dropped seeded-preset UUID, refresh edited custom specs,
@@ -192,7 +210,7 @@ export function syncStyles(customs, migratedPresets = {}) {
   if (cur.startsWith('c:')) {
     const cid = cur.slice(2);
     if (migratedPresets && migratedPresets[cid]) {
-      setStyle(migratedPresets[cid], customs);
+      setStyle(migratedPresets[cid], customs, false);
       return;
     }
     const found = customs.find(x => x.id === cid && normFamily(x.family) === fam);
@@ -202,13 +220,13 @@ export function syncStyles(customs, migratedPresets = {}) {
       if (other) {
         const otherFam = normFamily(other.family);
         store.set(THEME_KEY, otherFam);
-        setStyle(cur, customs);
+        setStyle(cur, customs, false);
         return;
       }
     }
     const fresh = found ? JSON.stringify(specOf(found, fam)) : null;
     if (!found || fresh !== store.get(SPEC_KEY)) {
-      setStyle(found ? cur : 'standard', customs);
+      setStyle(found ? cur : 'standard', customs, false);
     }
     return;
   }
@@ -217,7 +235,7 @@ export function syncStyles(customs, migratedPresets = {}) {
     const built = builtinStyle(fam, cur);
     const fresh = built ? JSON.stringify(specOf(built, fam)) : null;
     if (!built || fresh !== store.get(SPEC_KEY)) {
-      setStyle(built ? cur : 'standard', customs);
+      setStyle(built ? cur : 'standard', customs, false);
     }
   }
 }

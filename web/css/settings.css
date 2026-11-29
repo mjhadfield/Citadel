@@ -330,3 +330,34 @@ select.input option { background: var(--surface-3); }
 .nsec__lean summary:hover { color: var(--silver-hi); }
 .nsec__with { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--silver-mute); }
 .nsec__with .input { width: auto; padding: 5px 8px; }
+
+/* ---- Profiles builder & device assignment ----------------------------------------------------------------------- */
+.device-prof { width: auto; min-width: 140px; padding: 5px 8px; }
+.prof-new__row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 240px) auto; gap: 10px; align-items: center; }
+.prof-prev { display: flex; flex-direction: column; gap: 6px; min-height: 112px; padding: 8px; border: 1px solid var(--edge); background: var(--well); margin-bottom: 12px; }
+.prof-prev__row { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; min-height: 36px; }
+.prof-prev__cell { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; min-width: 0;
+  border: 1px solid var(--edge-strong); background: color-mix(in srgb, var(--accent-wash) 75%, var(--surface)); }
+.prof-prev__cell b { font-size: 12px; color: var(--silver-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prof-prev__cell small { font: 10.5px var(--font-mono); color: var(--silver-mute); flex: none; }
+.prof-rows { display: grid; gap: 10px; }
+.prof-row { border: 1px solid var(--edge); background: color-mix(in srgb, var(--surface-2) 60%, transparent); padding: 10px 12px; }
+.prof-row__head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.prof-row__head b { font: 600 12px var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--silver-hi); margin-right: auto; }
+.prof-row__head .input { width: auto; padding: 4px 8px; }
+.prof-row__cards { display: grid; gap: 6px; }
+.prof-card-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 6px 8px;
+  border: 1px solid var(--edge); background: var(--surface); }
+.prof-card-row__name { font-weight: 600; color: var(--silver-hi); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prof-card-row .input { width: auto; padding: 4px 8px; }
+.prof-hidden { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--edge); }
+.prof-hidden__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.prof-hidden__item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px dashed var(--edge-strong); background: var(--surface); }
+.prof-hidden__item span { flex: 1; min-width: 0; font-size: 13px; color: var(--silver-hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prof-hidden__item .input { width: auto; padding: 4px 6px; }
+@media (max-width: 760px) {
+  .prof-new__row { grid-template-columns: 1fr; }
+  .prof-card-row { grid-template-columns: minmax(0, 1fr); }
+  .prof-prev__row { grid-template-columns: 1fr; }
+  .prof-prev__cell { grid-column: 1 / -1 !important; }
+}
