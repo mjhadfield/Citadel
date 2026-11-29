@@ -60,6 +60,7 @@ class LinkIn(BaseModel):
     for_holodeck: bool = False          # same idea, for the Holodeck page (retro games emulator)
     for_lab: bool = False               # same idea, for the HomeLab page (Home Assistant)
     for_sensors: bool = False           # same idea, for the Sensors page (Rust Fleet, :8730)
+    for_vitals: bool = False            # same idea, for the Vitals page (Vitals, :8740)
 
     @field_validator("url")
     @classmethod

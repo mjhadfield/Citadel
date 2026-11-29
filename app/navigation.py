@@ -43,6 +43,7 @@ PAGES: tuple[tuple[str, str, bool, bool, str, str], ...] = (
     ("music", "Companion", True, True, "disc", "command"),
     ("schedule", "Schedule", True, True, "cal", "command"),
     ("padd", "PADD", True, True, "padd", "command"),
+    ("vitals", "Vitals", True, True, "heart", "command"),
     ("listen", "Music", True, True, "wave", "science"),
     ("media", "Media", True, True, "film", "science"),
     ("casino", "Casino", True, True, "spade", "science"),

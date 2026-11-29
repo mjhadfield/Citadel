@@ -233,6 +233,7 @@ function tellFrames() {
   if (holodeckSrcSet) postV2(holodeckFrame, holodeckOrigin);
   if (labSrcSet) postV2(labFrame, labOrigin);
   if (sensorsSrcSet) postV2(sensorsFrame, sensorsOrigin);
+  if (vitalsSrcSet) postV2(vitalsFrame, vitalsOrigin);
   if (curateSrcSet) postV2(curateFrame, maintenanceOrigin());
 }
 musicFrame.addEventListener('load', tellFrames);
@@ -360,6 +361,20 @@ function setSensorsSrc() {
   sensorsSrcSet = true;
 }
 sensorsFrame.addEventListener('load', tellFrames);
+
+// And for the Vitals page (Vitals weight, nutrition, meal prep & workouts, :8740). Follows Citadel's theme kit v2.
+const vitalsFrame = $('#vitals-frame');
+let vitalsSrcSet = false, vitalsOrigin = null;
+function setVitalsSrc() {
+  if (vitalsSrcSet) return;
+  const link = state.links.find(l => l.for_vitals);
+  if (!link) return;
+  const sep = link.url.includes('?') ? '&' : '?';
+  vitalsFrame.src = `${link.url}${sep}citadel_mode=${mode()}&citadel_theme=${theme()}`;
+  try { vitalsOrigin = new URL(link.url).origin; } catch { vitalsOrigin = null; }
+  vitalsSrcSet = true;
+}
+vitalsFrame.addEventListener('load', tellFrames);
 
 // And for the Casino page (Casino World, a link). A Godot game with its own look, so no theme hand-off.
 const casinoFrame = $('#casino-frame');
@@ -493,7 +508,7 @@ $('#readout').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key 
 const FRAME_LOADERS = {
   media: setMediaSrc, music: setMusicSrc, sql: setSqlSrc, ai: setAiSrc,
   house: setHouseSrc, labels: setLabelsSrc, holodeck: setHolodeckSrc,
-  lab: setLabSrc, sensors: setSensorsSrc, casino: setCasinoSrc, curate: setCurateSrc,
+  lab: setLabSrc, sensors: setSensorsSrc, vitals: setVitalsSrc, casino: setCasinoSrc, curate: setCurateSrc,
 };
 
 // True while renderAll redraws the cards from new state, so LCARS can show which cards' data changed (motion.js); not
@@ -529,11 +544,11 @@ async function pollMonitoring() {
 }
 
 // ---- view router (Home / News / Media / Companion / SQL DB / Music / Casino / Odysseus / House / Stats) --------------------------------------------------------------
-const VIEWS = ['home', 'news', 'media', 'music', 'sql', 'listen', 'casino', 'ai', 'house', 'labels', 'holodeck', 'lab', 'sensors', 'controls', 'routines', 'schedule', 'padd', 'curate', 'audio', 'settings'];
+const VIEWS = ['home', 'news', 'media', 'music', 'sql', 'listen', 'casino', 'ai', 'house', 'labels', 'holodeck', 'lab', 'sensors', 'vitals', 'controls', 'routines', 'schedule', 'padd', 'curate', 'audio', 'settings'];
 // While an embedded page is showing, the phone keyboard shrinks the screen (interactive-widget=resizes-content) rather
 // than sliding over it, so the pinned page (dashboard.css, .main:has(...)) ends just above the keyboard and a chat box
 // at the bottom of it stays visible. Only on those pages: Home, News and Music keep the browser's default.
-const FRAME_VIEWS = ['media', 'music', 'sql', 'casino', 'ai', 'house', 'labels', 'holodeck', 'lab', 'sensors', 'curate', 'settings'];
+const FRAME_VIEWS = ['media', 'music', 'sql', 'casino', 'ai', 'house', 'labels', 'holodeck', 'lab', 'sensors', 'vitals', 'curate', 'settings'];
 const viewportMeta = $('meta[name="viewport"]');
 const VIEWPORT = viewportMeta.content;
 // Settings opens inside the dashboard, framed like the embedded pages (it's Citadel's own page, same origin). It loads

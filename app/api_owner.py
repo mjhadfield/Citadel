@@ -368,7 +368,7 @@ def _link_cfg(r: sqlite3.Row) -> dict[str, Any]:
             "for_ai": bool(r["for_ai"]), "for_house": bool(r["for_house"]),
             "for_casino": bool(r["for_casino"]), "for_labels": bool(r["for_labels"]),
             "for_holodeck": bool(r["for_holodeck"]), "for_lab": bool(r["for_lab"]),
-            "for_sensors": bool(r["for_sensors"])}
+            "for_sensors": bool(r["for_sensors"]), "for_vitals": bool(r["for_vitals"])}
 
 
 def _project_cfg(r: sqlite3.Row) -> dict[str, Any]:
@@ -544,6 +544,15 @@ def _apply_for_sensors(con: sqlite3.Connection, link_id: Any, for_sensors: bool)
     con.execute("UPDATE links SET for_sensors = 1 WHERE id = ?", (link_id,))
 
 
+def _apply_for_vitals(con: sqlite3.Connection, link_id: Any, for_vitals: bool) -> None:
+    """Same idea as _apply_for_labels, for the Vitals page's iframe (Vitals, :8740)."""
+    if not for_vitals:
+        con.execute("UPDATE links SET for_vitals = 0 WHERE id = ?", (link_id,))
+        return
+    con.execute("UPDATE links SET for_vitals = 0 WHERE id != ?", (link_id,))
+    con.execute("UPDATE links SET for_vitals = 1 WHERE id = ?", (link_id,))
+
+
 def _apply_page(con: sqlite3.Connection, slug: str, column: str, on: bool | None) -> None:
     """A project as the Companion (for_music) or SQL DB (for_sql) page's source. One source per page across links
     and projects together, so choosing a project here takes the job from whichever link or project had it."""
@@ -574,6 +583,7 @@ async def create_link(body: schemas.LinkIn, request: Request):
         _apply_for_holodeck(con, cur.lastrowid, body.for_holodeck)
         _apply_for_lab(con, cur.lastrowid, body.for_lab)
         _apply_for_sensors(con, cur.lastrowid, body.for_sensors)
+        _apply_for_vitals(con, cur.lastrowid, body.for_vitals)
     notify.config()
     asyncio.create_task(request.app.state.health.sweep_now())
     return {"id": cur.lastrowid}
@@ -603,6 +613,7 @@ async def update_link(link_id: int, body: schemas.LinkIn, request: Request):
             _apply_for_holodeck(con, link_id, body.for_holodeck)
             _apply_for_lab(con, link_id, body.for_lab)
             _apply_for_sensors(con, link_id, body.for_sensors)
+            _apply_for_vitals(con, link_id, body.for_vitals)
     if not n:
         raise HTTPException(404, "no such link")
     notify.config()
