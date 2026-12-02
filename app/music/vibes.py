@@ -1,5 +1,6 @@
-"""Vibes: Last.fm's listener tags folded into a couple of dozen named styles ("Reggae & Ska", "Desert & Stoner Rock"), so
-Discover can group your artists — and the new ones it finds — by mood rather than by how much you play them.
+"""Vibes: ListenBrainz / MusicBrainz community tags folded into a couple of dozen named styles ("Reggae & Ska",
+"Desert & Stoner Rock"), so Discover can group your artists — and the new ones it finds — by mood rather than by how
+much you play them.
 
 An artist's vibe is its strongest tag that names one; the catch-all tags ("metal", "rock", "alternative") only count when
 nothing more specific does, so No Doubt (rock, ska, pop) lands in Reggae & Ska rather than Classic Rock."""

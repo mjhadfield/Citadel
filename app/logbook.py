@@ -26,7 +26,7 @@ MAX_MESSAGE = 600
 MAX_DETAIL = 2000
 
 _QUERY_SECRET = re.compile(r"(?i)((?:api[_-]?key|apikey|key|token|secret|password|passwd|signature|sig|auth|access[_-]?token)=)[^&\s'\")>]+")
-_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}")
+_BEARER = re.compile(r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}")
 _CALENDAR_PRIVATE = re.compile(r"/private-[0-9A-Za-z_-]{8,}")
 _ENROL_LINK = re.compile(r"/enrol/[A-Za-z0-9_-]{8,}")
 _CALENDAR_URL = re.compile(r"https?://calendar\.google\.com/[^\s'\")>]+")

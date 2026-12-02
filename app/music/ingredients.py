@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable
 
 from .. import db
 from . import discover, gigs, library
-from .services import all_services, lastfm, setlistfm
+from .services import all_services, listenbrainz, setlistfm
 from .services.base import ServiceError
 from .services.spotify import client as spotify
 
@@ -203,11 +203,11 @@ def _tag_clean(p):
 async def _tag(p):
     have = library.available()
     out = []
-    for t in await lastfm.tag_tracks(p["tag"]):
+    for t in await listenbrainz.tag_tracks(p["tag"]):
         k = library.key(t["artist"], t["title"])
         if have and library.played(t["artist"], t["title"]):
             continue
-        out.append({"key": k, "title": t["title"], "artist": t["artist"], "album": "", "mbid": None, "plays": 0, "last": "", "src": "tag", "why": f"Last.fm’s top {p['tag']} tracks"})
+        out.append({"key": k, "title": t["title"], "artist": t["artist"], "album": "", "mbid": None, "plays": 0, "last": "", "src": "tag", "why": f"ListenBrainz’s top {p['tag']} tracks"})
     return out
 
 
@@ -229,12 +229,12 @@ KINDS: dict[str, Ingredient] = {i.id: i for i in [
                {"kind": "predict", "artist": "", "show_id": 0, "id": ""}, _gig, _gig_sum, (), ordered=True, clean=_gig_clean),
     Ingredient("releases", "New releases", "radar", "new", "Albums out lately by artists you follow (from the Releases feed)",
                {"days": 60, "per_album": 3}, _releases, lambda p: f"followed artists · out in the last {p['days']} days", ("spotify",), clean=_releases_clean),
-    Ingredient("similar", "Similar artists", "spark", "new", "Artists Last.fm links to the ones you play — only ones you’ve never played",
-               {"seeds": 25, "per_artist": 2}, _similar, lambda p: f"Last.fm · new to you · seeded by your top {p['seeds']}", ("lastfm",), clean=_seeded_clean),
+    Ingredient("similar", "Similar artists", "spark", "new", "Artists ListenBrainz links to the ones you play — only ones you’ve never played",
+               {"seeds": 25, "per_artist": 2}, _similar, lambda p: f"ListenBrainz · new to you · seeded by your top {p['seeds']}", ("listenbrainz",), clean=_seeded_clean),
     Ingredient("related", "Band connections", "users", "new", "Bands sharing a member with ones you play (MusicBrainz)",
-               {"seeds": 10, "per_artist": 2}, _related, lambda p: f"MusicBrainz · members’ other bands · top {p['seeds']}", ("musicbrainz", "lastfm"), clean=_seeded_clean),
-    Ingredient("tag", "Last.fm tag", "tag", "new", "Last.fm’s top tracks for a tag (e.g. sludge, NWOBHM), minus what you know",
-               {"tag": "sludge"}, _tag, lambda p: f"{p['tag']} · new to you", ("lastfm",), clean=_tag_clean),
+               {"seeds": 10, "per_artist": 2}, _related, lambda p: f"MusicBrainz · members’ other bands · top {p['seeds']}", ("musicbrainz", "listenbrainz"), clean=_seeded_clean),
+    Ingredient("tag", "ListenBrainz tag", "tag", "new", "ListenBrainz’s top tracks for a tag (e.g. sludge metal, nwobhm), minus what you know",
+               {"tag": "sludge metal"}, _tag, lambda p: f"{p['tag']} · new to you", ("listenbrainz",), clean=_tag_clean),
 ]}
 
 

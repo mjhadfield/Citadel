@@ -1,6 +1,6 @@
 """Discover: artists you'd probably like but have never (or barely) played, and a few for each vibe you listen to.
 
-Spotify no longer tells personal apps who's "related", so this is built from Last.fm's similar artists and MusicBrainz's
+Spotify no longer tells personal apps who's "related", so this is built from ListenBrainz's similar artists and MusicBrainz's
 band memberships, weighted by how much you play the artists they're connected to (your top 100 — "seeds"); solo careers
 and side projects of those artists are left out. An artist
 similar to several of your seeds ranks higher, but only a little: its closest link counts in full and each further one
@@ -20,7 +20,7 @@ from .. import config, content, db
 from ..widgets.base import Widget
 from . import library, store
 from . import matcher, vibes
-from .services import lastfm, musicbrainz as mb
+from .services import listenbrainz as lb, musicbrainz as mb
 from .services import spotify as sp
 from .services.base import ServiceError
 
@@ -34,11 +34,11 @@ SCAN = 400                     # candidates looked at to find them
 STACK = 0.3                    # each further seed an artist is similar to adds this share of that link
 PER_VIBE, PER_SEED = 3, 2      # most of a group's places one vibe / one of your artists can account for, until nothing else is left
 VIBE_SHOW, VIBE_LOOK = 5, 30   # artists per vibe, and candidates looked at (their tags checked) to find them
-SAME_CROWD = 0.95              # Last.fm similarity at which a band sharing a fifth or more of its members with yours is taken for its
+SAME_CROWD = 0.95              # ListenBrainz similarity at which a band sharing a fifth or more of its members with yours is taken for its
                                # side project (Slo Burn: 1 of 5 from Kyuss) — Dark Tranquillity (2 of 13 once in In Flames) isn't
-GIVE_UP = 3                    # a Spotify / Last.fm hiccup skips one artist; this many and the rest wait for the next refresh
-VERSION = 6                    # bump when what a result holds changes, so the nightly job redoes an older one (6: albums, not top 10s)
-MB_LINK, MB_CAP = 0.15, 0.3    # a shared member is a bonus on top of Last.fm's similarity, not a reason on its own —
+GIVE_UP = 3                    # a Spotify / ListenBrainz hiccup skips one artist; this many and the rest wait for the next refresh
+VERSION = 7                    # bump when what a result holds changes, so the nightly job redoes an older one (7: ListenBrainz)
+MB_LINK, MB_CAP = 0.15, 0.3    # a shared member is a bonus on top of ListenBrainz's similarity, not a reason on its own —
                                # left uncapped, every member's side projects (mostly not on Spotify) crowded everything out
 MONTH = 30 * 86400
 _running: dict[str, asyncio.Task] = {}
@@ -117,10 +117,10 @@ def _within(e: dict[str, Any], seed_names: set[str]) -> dict[str, Any] | None:
 
 
 async def similar_artists(seed_list: list[dict[str, Any]], *, include_barely: bool = True) -> dict[str, dict[str, Any]]:
-    """Candidates from Last.fm: anorm -> {name, score, best, likes: [seed names, closest first], via: [{seed, match, w}]}."""
+    """Candidates from ListenBrainz: anorm -> {name, score, best, likes: [seed names, closest first], via: [{seed, match, w}]}."""
     out: dict[str, dict[str, Any]] = {}
     for s, w in _weighted(seed_list):
-        for c in await lastfm.similar(s["name"]):
+        for c in await lb.similar(s["name"], mbid=s.get("mbid")):
             k = library.anorm(c["name"])
             plays = _known(c["name"])
             if plays > (BARELY if include_barely else 0) or content.is_junk_artist(c["name"]):
@@ -155,36 +155,36 @@ async def related_artists(seed_list: list[dict[str, Any]], *, max_seeds: int = 1
 
 
 async def seed_vibes(seed_list: list[dict[str, Any]]) -> dict[str, str | None]:
-    """seed name -> its vibe, from its Last.fm tags."""
-    return {s["name"]: vibes.of(await lastfm.top_tags(s["name"], 6)) for s in seed_list}
+    """seed name -> its vibe, from its ListenBrainz / MusicBrainz tags."""
+    return {s["name"]: vibes.of(await lb.top_tags(s["name"], 6, mbid=s.get("mbid"))) for s in seed_list}
 
 
-async def artist_tracks(name: str, n: int = 3) -> list[str]:
-    """A few of an artist's best-known songs: Last.fm's most played (Spotify no longer shares its own top tracks)."""
+async def artist_tracks(name: str, n: int = 3, *, mbid: str | None = None) -> list[str]:
+    """A few of an artist's best-known songs: ListenBrainz's most played (Spotify no longer shares its own top tracks)."""
     try:
-        return (await lastfm.top_tracks(name, max(n, 5)))[:n]
+        return (await lb.top_tracks(name, max(n, 5), mbid=mbid))[:n]
     except ServiceError:
         return []
 
 
-async def playable(name: str, want: int = 3) -> list[dict[str, str]]:
+async def playable(name: str, want: int = 3, *, mbid: str | None = None) -> list[dict[str, str]]:
     """Songs by this artist that Spotify can actually play: [{title, uri}] — empty if it hasn't got them. Their best-known
-    songs (Last.fm) first, found with a single Spotify search; the answer is kept for a month either way."""
+    songs (ListenBrainz) first, found with a single Spotify search; the answer is kept for a month either way."""
     key = f"spotify:artist:{library.anorm(name)}"
     hit = store.cache_get(key, MONTH)
     if hit is not None:
         return hit
-    found = await matcher.artist_songs(name, await artist_tracks(name, 6), want)
+    found = await matcher.artist_songs(name, await artist_tracks(name, 6, mbid=mbid), want)
     store.cache_put(key, found)
     return found
 
 
-async def biggest_album(name: str) -> str | None:
-    """Their most-listened album on Last.fm, or None (Last.fm not set up, or it can't say)."""
-    if not lastfm.service.ready():
+async def biggest_album(name: str, *, mbid: str | None = None) -> str | None:
+    """Their most-listened album on ListenBrainz, or None (ListenBrainz not set up, or it can't say)."""
+    if not lb.service.ready():
         return None
     try:
-        return await lastfm.top_album(name)
+        return await lb.top_album(name, mbid=mbid)
     except ServiceError:
         return None
 
@@ -214,9 +214,9 @@ async def spotify_album(artist: str, title: str | None, *, exact: bool = False) 
 
 
 async def _ready(e: dict[str, Any], check: bool, errors: list[str]) -> bool:
-    """Give a candidate its album (Last.fm's biggest, found on Spotify); False if Spotify (once connected) has none of theirs,
+    """Give a candidate its album (ListenBrainz's biggest, found on Spotify); False if Spotify (once connected) has none of theirs,
     or couldn't say (noted in `errors`, this step's own list). Raises ServiceError once GIVE_UP have gone wrong."""
-    e["album"] = await biggest_album(e["name"])
+    e["album"] = await biggest_album(e["name"], mbid=e.get("mbid"))
     e["album_uri"] = ""
     if check:
         try:
@@ -322,7 +322,7 @@ vibe's come from one of your artists while others are left (or a band's members'
                     spill.append(e)
                     continue
                 try:
-                    tags = await lastfm.top_tags(e["name"], 6)
+                    tags = await lb.top_tags(e["name"], 6, mbid=e.get("mbid"))
                     if not vibes.fits(tags, vibe) or await side(e) or not await _ready(e, check, errors):
                         continue
                 except ServiceError as err:                      # rate-limited mid-way: keep the vibes worked out so far
@@ -344,11 +344,11 @@ async def _tile(e: dict[str, Any], errors: list[str]) -> dict[str, Any]:
     if e["links"]:
         reasons.append({"src": "mb", "text": f"Shares a member: {', '.join(e['links'][:2])}"})
     if e["likes"]:
-        reasons.append({"src": "lfm", "text": f"Similar to {', '.join(e['likes'][:3])}"})
+        reasons.append({"src": "lb", "text": f"Similar to {', '.join(e['likes'][:3])}"})
     tags = e.get("tags", [])
-    if lastfm.service.ready() and not tags:
+    if lb.service.ready() and not tags:
         try:                                                       # genres, for the tile
-            tags = await lastfm.top_tags(e["name"])
+            tags = await lb.top_tags(e["name"], mbid=e.get("mbid"))
         except ServiceError as err:
             errors.append(str(err))
     return {"artist": e["name"], "match": max(1, round(100 * e["best"])) if e["best"] else None, "plays": e["plays"], "reasons": reasons,
@@ -358,14 +358,14 @@ async def _tile(e: dict[str, Any], errors: list[str]) -> dict[str, Any]:
 async def build(basis: str = "12m") -> dict[str, Any]:
     seed_list = seeds(basis)
     errors, failed, pool, vibe_of = [], [], {}, {}                # failed: what went wrong, as opposed to what isn't set up
-    if lastfm.service.ready():
+    if lb.service.ready():
         try:
             pool = await similar_artists(seed_list)
             vibe_of = await seed_vibes(seed_list)
         except ServiceError as e:
             failed.append(str(e))
     else:
-        errors.append("Last.fm isn’t set up, so similar artists are missing")
+        errors.append("ListenBrainz isn’t set up, so similar artists are missing")
     if mb.service.enabled():
         try:
             for k, e in (await related_artists(seed_list)).items():
@@ -478,10 +478,10 @@ class DiscoverJob(Widget):
     min_interval = 12 * 3600
     kind = "sync"
     timeout = 6 * 3600               # a full rebuild at the background pace (a Spotify call every 6 s) takes a while
-    setup_hint = "Add a Last.fm API key in Settings → Music page → Music services"
+    setup_hint = "Add a ListenBrainz user token in Settings → Music page → Music services"
 
     def configured(self, settings: dict[str, Any]) -> bool:
-        return lastfm.service.ready() and library.available()
+        return lb.service.ready() and library.available()
 
     async def fetch(self, settings: dict[str, Any]) -> dict[str, Any]:
         return await nightly()
@@ -507,7 +507,7 @@ async def candidate_tracks(kind: str, seed_list: list[dict[str, Any]], per_artis
     check = sp.service.ready()
     for e in ranked:
         why = f"like {', '.join(e['likes'][:2])}" if kind == "similar" and e["likes"] else f"shares a member: {', '.join(e['links'][:1])}"
-        songs = (await playable(e["name"], per_artist)) if check else [{"title": t, "uri": ""} for t in await artist_tracks(e["name"], per_artist)]
+        songs = (await playable(e["name"], per_artist, mbid=e.get("mbid"))) if check else [{"title": t, "uri": ""} for t in await artist_tracks(e["name"], per_artist, mbid=e.get("mbid"))]
         for song in songs[:per_artist]:
             out.append({"key": library.key(e["name"], song["title"]), "title": song["title"], "artist": e["name"], "album": "", "mbid": None, "plays": 0, "last": "",
                         "uri": song["uri"], "src": kind, "why": why})

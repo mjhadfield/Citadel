@@ -66,7 +66,7 @@
   background: color-mix(in srgb, var(--sc) 10%, transparent); white-space: nowrap; }
 .src::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--sc); }
 .src--history { --sc: var(--src-history); } .src--shelf { --sc: var(--src-shelf); } .src--deep { --sc: var(--src-deep); }
-.src--new, .src--similar, .src--related, .src--tag, .src--lfm { --sc: var(--src-new); } .src--gig { --sc: var(--src-gig); }
+.src--new, .src--similar, .src--related, .src--tag, .src--lb, .src--lfm { --sc: var(--src-new); } .src--gig { --sc: var(--src-gig); }
 .src--mb { --sc: var(--accent-soft); } .src--you { --sc: var(--src-history); }
 .mu input.fld, .mu select.fld, .mu textarea.fld { font: 13px var(--font-mono); color: var(--silver-hi); background: var(--well); border: 1px solid var(--edge); padding: 7px 9px; border-radius: var(--radius-sm); min-width: 0; }
 .mu .fld:focus { outline: none; border-color: var(--edge-strong); box-shadow: 0 0 0 3px var(--accent-wash); }

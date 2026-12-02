@@ -104,7 +104,7 @@ async def lifespan(app: FastAPI):
     widgets = discover()
     health = Health(bus)
     # Data syncs and housekeeping share one scheduler. Events carry only an id; clients re-fetch their own filtered state.
-    from .music.scrobble_job import job as scrobbles   # Music Companion's scheduled Last.fm import (no dashboard card)
+    from .music.scrobble_job import job as scrobbles   # Music Companion's scheduled ListenBrainz import (no dashboard card)
     from .music.buying import job as buying            # the Music page's "Worth buying" prices from Discogs (no dashboard card)
     from .music.discover import job as discovering    # the Music page's Discover, redone overnight when stale (no dashboard card)
     from .homeassistant import bin_job                  # "put the bins out" on the Echos, the evening before (no dashboard card)

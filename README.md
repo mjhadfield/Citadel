@@ -1,6 +1,6 @@
 # Citadel
 
-The service that runs my homelab. It starts and stops my other projects, monitors every machine in the house, keeps an eye on my backups and handles my life admin. I've connected a bunch of external APIs, mostly music services (ticketmaster, spotify, lastfm, musicbrainz, etc)
+The service that runs my homelab. It starts and stops my other projects, monitors every machine in the house, keeps an eye on my backups and handles my life admin. I've connected a bunch of external APIs, mostly music services (ticketmaster, spotify, listenbrainz, musicbrainz, etc)
 
 Have a look at the [online demo](https://www.mikehadfield.co.uk/demo/citadel/#home), a frozen, read-only copy with the personal bits taken out.
 
@@ -76,6 +76,6 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 
 ## Credits
 
-Data from [MusicBrainz](https://musicbrainz.org/), the [Cover Art Archive](https://coverartarchive.org/), [Last.fm](https://www.last.fm/), [Setlist.fm](https://www.setlist.fm/), [Discogs](https://www.discogs.com/), [Ticketmaster](https://developer.ticketmaster.com/), [Spotify](https://developer.spotify.com/), [Jolpica](https://github.com/jolpica/jolpica-f1) (F1 calendar) and the RSS feeds of the news sites it reads. The bins parser follows the approach of [UKBinCollectionData](https://github.com/robbrad/UKBinCollectionData). Not affiliated with or endorsed by any of them.
+Data from [MusicBrainz](https://musicbrainz.org/), [ListenBrainz](https://listenbrainz.org/), the [Cover Art Archive](https://coverartarchive.org/), [Setlist.fm](https://www.setlist.fm/), [Discogs](https://www.discogs.com/), [Ticketmaster](https://developer.ticketmaster.com/), [Spotify](https://developer.spotify.com/), [Jolpica](https://github.com/jolpica/jolpica-f1) (F1 calendar) and the RSS feeds of the news sites it reads. The bins parser follows the approach of [UKBinCollectionData](https://github.com/robbrad/UKBinCollectionData). Not affiliated with or endorsed by any of them.
 
 Fonts: [Chakra Petch](https://fonts.google.com/specimen/Chakra+Petch) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), both under the SIL Open Font License.

@@ -14,7 +14,7 @@ import pytest
 from app import config, db, logbook
 from app.music import gigs, ingredients, library, matcher, playlists, player, store
 from app.music.rotator import Rotator
-from app.music.services import lastfm, setlistfm
+from app.music.services import listenbrainz, setlistfm
 from app.music.services import spotify as sp
 from app.music.services.base import ServiceError
 
@@ -152,18 +152,18 @@ def test_guests_cannot_reach_the_music_api(guest_client):
 
 
 def test_service_keys_are_saved_but_never_sent_back(owner_client):
-    r = owner_client.put(f"{API}/settings", json={"services": {"lastfm": {"api_key": "secret-lastfm-key", "username": "mike"}, "spotify": {"client_id": "abc", "client_secret": "shh-secret-123"}}})
+    r = owner_client.put(f"{API}/settings", json={"services": {"listenbrainz": {"token": "secret-lb-token", "username": "mike"}, "spotify": {"client_id": "abc", "client_secret": "shh-secret-123"}}})
     assert r.status_code == 200, r.text
     body = owner_client.get(API).text
-    assert "secret-lastfm-key" not in body and "shh-secret-123" not in body
+    assert "secret-lb-token" not in body and "shh-secret-123" not in body
     svc = {s["id"]: s for s in owner_client.get(API).json()["services"]}
-    assert svc["lastfm"]["has"]["api_key"] and svc["lastfm"]["values"]["username"] == "mike" and svc["lastfm"]["configured"]
-    owner_client.put(f"{API}/settings", json={"services": {"lastfm": {"api_key": "", "username": "mike2"}}})       # blank secret = keep it
-    assert store.service_cfg("lastfm")["api_key"] == "secret-lastfm-key"
-    assert "secret-lastfm-key" not in logbook.redact("GET ?api_key=x secret-lastfm-key")
+    assert svc["listenbrainz"]["has"]["token"] and svc["listenbrainz"]["values"]["username"] == "mike" and svc["listenbrainz"]["configured"]
+    owner_client.put(f"{API}/settings", json={"services": {"listenbrainz": {"token": "", "username": "mike2"}}})       # blank secret = keep it
+    assert store.service_cfg("listenbrainz")["token"] == "secret-lb-token"
+    assert "secret-lb-token" not in logbook.redact("Authorization: Token secret-lb-token")
 
 
-@pytest.mark.parametrize("body", [{"services": {"nope": {}}}, {"services": {"lastfm": {"colour": "red"}}}, {"rotate_at": "25:00"}, {"desktop_command": "\"unbalanced"}, {"prefix": "bad\x01"}])
+@pytest.mark.parametrize("body", [{"services": {"nope": {}}}, {"services": {"listenbrainz": {"colour": "red"}}}, {"rotate_at": "25:00"}, {"desktop_command": "\"unbalanced"}, {"prefix": "bad\x01"}])
 def test_bad_settings_are_refused(owner_client, body):
     assert owner_client.put(f"{API}/settings", json=body).status_code == 422
 
@@ -528,7 +528,7 @@ def test_setlist_links_are_recognised():
 
 def test_overview_and_playlist_round_trip(owner_client, lib):
     ov = owner_client.get(API).json()
-    assert {s["id"] for s in ov["services"]} >= {"spotify", "lastfm", "setlistfm", "musicbrainz", "companion"}
+    assert {s["id"] for s in ov["services"]} >= {"spotify", "listenbrainz", "setlistfm", "musicbrainz", "companion"}
     assert ov["library"]["available"] and ov["library"]["owned"] == {"gojira": 1}
     made = owner_client.post(f"{API}/playlists", json={"template": "shelf"}).json()
     built = owner_client.post(f"{API}/playlists/{made['id']}/build").json()
@@ -567,14 +567,14 @@ async def test_player_reports_not_ready_without_spotify():
 # ---- Discover only shows what Spotify can play -----------------------------------------------------------------------
 
 @sync
-async def test_discover_shows_only_artists_spotify_can_play_and_last_fm_leads(lib, spotify, monkeypatch):
+async def test_discover_shows_only_artists_spotify_can_play_and_listenbrainz_leads(lib, spotify, monkeypatch):
     from app.music import discover
-    from app.music.services import lastfm, musicbrainz as mbs
+    from app.music.services import listenbrainz, musicbrainz as mbs
     similar = {"Gojira": [{"name": "Dark Tranquillity", "match": 0.9}, {"name": "Obscure Demo Band", "match": 0.8}, {"name": "Mastodon", "match": 1.0}],
                "Mastodon": [{"name": "Kvelertak", "match": 0.6}]}
-    async def sim(artist, limit=30):
+    async def sim(artist, limit=30, **kw):
         return similar.get(artist, [])
-    async def top(artist, limit=10):
+    async def top(artist, limit=10, **kw):
         return {"Dark Tranquillity": ["ThereIn", "Lost to Apathy"], "Kvelertak": ["Blodtørst"], "Obscure Demo Band": ["Demo 1", "Demo 2", "Demo 3"],
                 "Side Project": ["Jam"]}.get(artist, [])
     async def rels(mbid):
@@ -587,16 +587,16 @@ async def test_discover_shows_only_artists_spotify_can_play_and_last_fm_leads(li
             return []                                                      # Spotify hasn't got them
         return await real_search(q, kind, limit)
     monkeypatch.setattr(sp.client, "search", search)
-    monkeypatch.setattr(lastfm, "similar", sim)
-    monkeypatch.setattr(lastfm, "top_tracks", top)
-    async def tags(artist, n=4):
+    monkeypatch.setattr(listenbrainz, "similar", sim)
+    monkeypatch.setattr(listenbrainz, "top_tracks", top)
+    async def tags(artist, n=4, **kw):
         return {"Dark Tranquillity": ["melodic death metal", "swedish"]}.get(artist, [])
-    async def album(artist):
+    async def album(artist, **kw):
         return {"Dark Tranquillity": "Damage Done"}.get(artist)
-    monkeypatch.setattr(lastfm, "top_tags", tags)
-    monkeypatch.setattr(lastfm, "top_album", album)
+    monkeypatch.setattr(listenbrainz, "top_tags", tags)
+    monkeypatch.setattr(listenbrainz, "top_album", album)
     monkeypatch.setattr(mbs, "artist_rels", rels)
-    store.put_settings({**store.settings(), "services": {**store.settings()["services"], "lastfm": {"enabled": True, "api_key": "k" * 32}}})
+    store.put_settings({**store.settings(), "services": {**store.settings()["services"], "listenbrainz": {"enabled": True, "token": "t" * 32}}})
     spotify.albums.update({"Dark Tranquillity": ["Projector", "Damage Done"], "Kvelertak": ["Meir"]})
     r = await discover.build("12m")
     names = [a["artist"] for a in r["artists"]]
@@ -604,8 +604,8 @@ async def test_discover_shows_only_artists_spotify_can_play_and_last_fm_leads(li
     assert sum(1 for c in spotify.calls if c[0] == "search") == 2                 # one Spotify search per artist shown
     assert all(a["album_uri"].startswith("spotify:album:") and "tracks" not in a for a in r["artists"])
     dt, kv = r["artists"]
-    assert (dt["tags"], dt["album"]) == (["melodic death metal", "swedish"], "Damage Done")       # genre bubbles and their biggest album (Last.fm)
-    assert kv["album"] == "Meir"                                                                  # Last.fm couldn't say: Spotify's first
+    assert (dt["tags"], dt["album"]) == (["melodic death metal", "swedish"], "Damage Done")       # genre bubbles and their biggest album (ListenBrainz)
+    assert kv["album"] == "Meir"                                                                  # ListenBrainz couldn't say: Spotify's first
     assert all(x["src"] != "you" for a in r["artists"] for x in a["reasons"])                     # no "your data" line any more
     assert discover.cached("12m") == r
     assert store.cache_get("spotify:album:obscuredemoband|", 10**9) == {}        # remembered as "not on Spotify"
@@ -617,25 +617,25 @@ async def test_discover_shows_only_artists_spotify_can_play_and_last_fm_leads(li
 async def test_discover_spreads_its_picks_and_groups_them_by_vibe(lib, monkeypatch):
     """Gojira (100 plays this year) is death metal, Mastodon (50) stoner rock — so two vibes, the smaller one first."""
     from app.music import discover
-    from app.music.services import lastfm, musicbrainz as mbs
+    from app.music.services import listenbrainz, musicbrainz as mbs
     similar = {"Gojira": [{"name": "Alpha", "match": 0.9}, {"name": "Bravo", "match": 0.8}, {"name": "Charlie", "match": 0.7}, {"name": "Dub Band", "match": 0.6}],
                "Mastodon": [{"name": "Alpha", "match": 0.5}, {"name": "Echo", "match": 0.4}, {"name": "Foxtrot", "match": 0.3}]}
     tagged = {"Gojira": ["death metal", "metal"], "Mastodon": ["metal", "stoner rock"], "Alpha": ["death metal"], "Bravo": ["melodic death metal"],
               "Charlie": ["metal"], "Dub Band": ["reggae", "dub"], "Echo": ["stoner rock"], "Foxtrot": ["desert rock", "rock"]}
-    async def sim(artist, limit=30):
+    async def sim(artist, limit=30, **kw):
         return similar.get(artist, [])
-    async def tags(artist, n=4):
+    async def tags(artist, n=4, **kw):
         return tagged.get(artist, [])[:n]
-    async def top(artist, limit=10):
+    async def top(artist, limit=10, **kw):
         return ["Song"]
-    async def album(artist):
+    async def album(artist, **kw):
         return None
     async def rels(mbid):
         return {"name": "", "type": "Group", "members": [], "member_of": []}
     for name, fake in (("similar", sim), ("top_tags", tags), ("top_tracks", top), ("top_album", album)):
-        monkeypatch.setattr(lastfm, name, fake)
+        monkeypatch.setattr(listenbrainz, name, fake)
     monkeypatch.setattr(mbs, "artist_rels", rels)
-    store.put_settings({**store.settings(), "services": {**store.settings()["services"], "lastfm": {"enabled": True, "api_key": "k" * 32}}})
+    store.put_settings({**store.settings(), "services": {**store.settings()["services"], "listenbrainz": {"enabled": True, "token": "t" * 32}}})
 
     r = await discover.build("12m")
     alpha = r["artists"][0]
@@ -657,10 +657,10 @@ async def test_discover_spreads_its_picks_and_groups_them_by_vibe(lib, monkeypat
 @sync
 async def test_discover_skips_a_spotify_hiccup_and_your_own_artists_side_names(lib, spotify, monkeypatch):
     from app.music import discover
-    from app.music.services import lastfm, musicbrainz as mbs
-    async def sim(artist, limit=30):
+    from app.music.services import listenbrainz, musicbrainz as mbs
+    async def sim(artist, limit=30, **kw):
         return [{"name": "Gojira & Friends", "match": 1.0}, {"name": "Flaky", "match": 0.9}, {"name": "Steady", "match": 0.8}] if artist == "Gojira" else []
-    async def top(artist, limit=10):
+    async def top(artist, limit=10, **kw):
         return ["Song"]
     async def nothing(*a, **k):
         return None
@@ -673,12 +673,12 @@ async def test_discover_skips_a_spotify_hiccup_and_your_own_artists_side_names(l
         return await real_search(q, kind, limit)
     monkeypatch.setattr(sp.client, "search", search)
     for name, fake in (("similar", sim), ("top_tracks", top), ("top_album", nothing)):
-        monkeypatch.setattr(lastfm, name, fake)
-    async def tags(artist, n=4):
+        monkeypatch.setattr(listenbrainz, name, fake)
+    async def tags(artist, n=4, **kw):
         return []
-    monkeypatch.setattr(lastfm, "top_tags", tags)
+    monkeypatch.setattr(listenbrainz, "top_tags", tags)
     monkeypatch.setattr(mbs, "artist_rels", rels)
-    store.put_settings({**store.settings(), "services": {**store.settings()["services"], "lastfm": {"enabled": True, "api_key": "k" * 32}}})
+    store.put_settings({**store.settings(), "services": {**store.settings()["services"], "listenbrainz": {"enabled": True, "token": "t" * 32}}})
     spotify.albums["Steady"] = ["Steady State"]
     r = await discover.build("12m")
     assert [a["artist"] for a in r["artists"]] == ["Steady"]                   # one failed check skips Flaky, not everyone after it
@@ -688,7 +688,7 @@ async def test_discover_skips_a_spotify_hiccup_and_your_own_artists_side_names(l
 @sync
 async def test_discover_leaves_out_solo_careers_and_side_projects(lib, monkeypatch):
     from app.music import discover
-    from app.music.services import lastfm, musicbrainz as mbs
+    from app.music.services import listenbrainz, musicbrainz as mbs
     sim = [{"name": "Joe Solo", "match": 1.0, "mbid": "joe"}, {"name": "Mostly Them", "match": 0.7, "mbid": "mostly"},
            {"name": "Same Crowd", "match": 0.97, "mbid": "crowd"}, {"name": "Once Had Their Drummer", "match": 0.88, "mbid": "fu"},
            {"name": "Big Family", "match": 1.0, "mbid": "big"},
@@ -700,18 +700,18 @@ async def test_discover_leaves_out_solo_careers_and_side_projects(lib, monkeypat
                "strangers": {"type": "Group", "members": people("g", "h")}, "big": {"type": "Group", "members": people("jean", *"klmnop")}}
     async def rels(mbid):
         return {"name": "", "member_of": [], **rels_by.get(mbid, {"type": "Group", "members": []})}
-    async def similar(artist, limit=30):
+    async def similar(artist, limit=30, **kw):
         return sim if artist == "Gojira" else []
-    async def top(artist, limit=10):
+    async def top(artist, limit=10, **kw):
         return ["Song"]
     async def nothing(*a, **k):
         return None
-    async def tags(artist, n=4):
+    async def tags(artist, n=4, **kw):
         return []
     for name, fake in (("similar", similar), ("top_tracks", top), ("top_album", nothing), ("top_tags", tags)):
-        monkeypatch.setattr(lastfm, name, fake)
+        monkeypatch.setattr(listenbrainz, name, fake)
     monkeypatch.setattr(mbs, "artist_rels", rels)
-    store.put_settings({**store.settings(), "services": {**store.settings()["services"], "lastfm": {"enabled": True, "api_key": "k" * 32}}})
+    store.put_settings({**store.settings(), "services": {**store.settings()["services"], "listenbrainz": {"enabled": True, "token": "t" * 32}}})
     r = await discover.build("12m")
     assert {a["artist"] for a in r["artists"]} == {"Once Had Their Drummer", "Strangers", "No Id", "Big Family"}   # 1 of 7: its own band
 
@@ -777,14 +777,32 @@ def test_played_matches_the_way_music_companion_does(lib):
 
 
 @sync
-async def test_lastfm_tags_leave_out_the_noise(monkeypatch):
-    store.put_settings({**store.settings(), "services": {**store.settings()["services"], "lastfm": {"enabled": True, "api_key": "k" * 32}}})
-    async def call(method, **params):
-        assert method == "artist.getTopTags"
-        return {"toptags": {"tag": [{"name": n, "count": c} for n, c in [("melodic death metal", 100), ("seen live", 90), ("Dark Tranquillity", 80),
-                                                                             ("swedish", 60), ("metal", 50), ("rare tag", 3), ("death metal", 40), ("gothenburg", 30)]]}}
-    monkeypatch.setattr(lastfm, "call", call)
-    assert await lastfm.top_tags("Dark Tranquillity") == ["melodic death metal", "swedish", "metal", "death metal"]
+async def test_listenbrainz_tags_album_similar_and_tag_tracks(monkeypatch):
+    store.put_settings({**store.settings(), "services": {**store.settings()["services"], "listenbrainz": {"enabled": True, "token": "t" * 32}}})
+    async def fake_get(url, *, params=None, auth=True):
+        if "similar-artists" in url:
+            return [{"artist_mbid": "a1", "name": "In Flames", "score": 1000}, {"artist_mbid": "a2", "name": "At the Gates", "score": 500}]
+        if "top-recordings-for-artist" in url:
+            return [{"recording_name": "ThereIn"}, {"recording_name": "therein"}, {"recording_name": "Lost to Apathy"}]
+        if "top-release-groups-for-artist" in url:
+            return [{"release_group": {"name": "Single Hit", "type": "Single"}}, {"release_group": {"name": "Damage Done", "type": "Album"}}]
+        if "metadata/artist" in url:
+            return [{"tag": {"artist": [{"tag": n, "count": c, **({"genre_mbid": "g"} if g else {})} for n, c, g in [
+                ("seen live", 90, False), ("Dark Tranquillity", 80, False), ("swedish", 60, False),
+                ("melodic death metal", 100, True), ("metal", 50, True), ("death metal", 40, True), ("gothenburg", 30, False)]]}}]
+        if "lb-radio/tags" in url:
+            return [{"recording_mbid": "r1"}, {"recording_mbid": "r2"}]
+        if "metadata/recording" in url:
+            return {"r1": {"recording": {"name": "Track One"}, "artist": {"name": "Band A"}},
+                    "r2": {"recording": {"name": "Track Two"}, "artist": {"name": "Band B"}}}
+        raise AssertionError(f"unexpected url: {url}")
+    monkeypatch.setattr(listenbrainz, "_get", fake_get)
+    assert await listenbrainz.top_tags("Dark Tranquillity", mbid="dt-mbid") == ["melodic death metal", "metal", "death metal", "gothenburg"]
+    assert await listenbrainz.top_album("Dark Tranquillity", mbid="dt-mbid") == "Damage Done"
+    assert await listenbrainz.top_tracks("Dark Tranquillity", mbid="dt-mbid") == ["ThereIn", "Lost to Apathy"]
+    assert await listenbrainz.similar("Dark Tranquillity", mbid="dt-mbid") == [
+        {"name": "In Flames", "match": 1.0, "mbid": "a1"}, {"name": "At the Gates", "match": 0.5, "mbid": "a2"}]
+    assert await listenbrainz.tag_tracks("sludge metal") == [{"title": "Track One", "artist": "Band A"}, {"title": "Track Two", "artist": "Band B"}]
 
 
 def test_play_and_queue_are_albums_and_reuse_what_discover_found(owner_client, spotify, monkeypatch):
@@ -798,15 +816,15 @@ def test_play_and_queue_are_albums_and_reuse_what_discover_found(owner_client, s
         return None
     async def target():
         return "dev1"
-    async def album(artist):
+    async def album(artist, **kw):
         return "Damage Done"
     async def album_tracks(album_id):
         assert album_id == "alb1"
         return [{"uri": f"spotify:track:a{i}"} for i in range(12)]
     monkeypatch.setattr(sp.client, "api", api)
     monkeypatch.setattr(player, "_target", target)
-    monkeypatch.setattr(lastfm, "top_album", album)
-    monkeypatch.setattr(lastfm.service, "ready", lambda: True)
+    monkeypatch.setattr(listenbrainz, "top_album", album)
+    monkeypatch.setattr(listenbrainz.service, "ready", lambda: True)
     monkeypatch.setattr(sp.client, "album_tracks", album_tracks)
     r = owner_client.post(f"{API}/queue", json={"kind": "album", "artist": "Dark Tranquillity", "title": "Damage Done", "uri": "spotify:album:alb1"}).json()
     assert (r["queued"], r["what"]) == (12, "Damage Done") and queued[0] == "spotify:track:a0"

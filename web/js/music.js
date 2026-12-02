@@ -14,7 +14,7 @@ const API = '/api/owner/music';
 const root = $('#view-listen');
 const barEl = $('#mu-bar');   // the player: in the header (index.html), not in the page — see music.css
 const TABS = [['playlists', 'Playlists', 'list'], ['discover', 'Discover', 'spark'], ['rediscover', 'Rediscover', 'history'], ['gigs', 'Gigs', 'bolt'], ['releases', 'Releases', 'disc'], ['vinyl', 'Vinyl', 'radar'], ['buying', 'Worth buying', 'bag']];
-const SRC_LABEL = { history: 'history', shelf: 'shelf', deep: 'deep cut', gig: 'setlist', new: 'new release', similar: 'last.fm', related: 'musicbrainz', tag: 'last.fm tag' };
+const SRC_LABEL = { history: 'history', shelf: 'shelf', deep: 'deep cut', gig: 'setlist', new: 'new release', similar: 'listenbrainz', related: 'musicbrainz', tag: 'listenbrainz tag' };
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -216,7 +216,7 @@ function paramsHtml(i, k) {
       (p.kind === 'predict' ? f('', 'Artist', txt('artist', p.artist, 'Amon Amarth')) : p.kind === 'show' ? f('', 'Show (from the Gigs tab)', num('show_id', p.show_id, 0, 1e9)) : f('', 'Setlist id', txt('id', p.id, 'e.g. 434cc7e7', '120px')));
     case 'releases': return f('', 'Out in the last', sel('days', [[30, '30 days'], [60, '60 days'], [90, '90 days'], [180, '6 months']], p.days)) + f('', 'Songs per album', num('per_album', p.per_album, 1, 20));
     case 'similar': case 'related': return f('', 'Seeded by your top', num('seeds', p.seeds, 3, 100)) + f('', 'Songs per artist', num('per_artist', p.per_artist, 1, 5));
-    case 'tag': return f('', 'Last.fm tag', txt('tag', p.tag, 'sludge', '160px'));
+    case 'tag': return f('', 'ListenBrainz tag', txt('tag', p.tag, 'sludge metal', '160px'));
     default: return '';
   }
 }
@@ -388,13 +388,13 @@ function discTile(a) {
       <span class="dc__btns"><button class="btn btn--go" type="button" data-mu-dplay="${what}"${extra} title="Play now">${ico('play')}<span class="bl">Play</span></button>
       <button class="btn" type="button" data-mu-dqueue="${what}"${extra} title="Add to the end of what’s playing">${ico('plus')}<span class="bl">Queue</span></button></span></div>`;
   const match = a.match == null ? 'band connection'
-    : `<span class="match__bar"><i style="width:${a.match}%"></i></span><span title="How closely Last.fm’s listeners link them to the artist of yours they’re most like">${a.match}% match</span>`;
+    : `<span class="match__bar"><i style="width:${a.match}%"></i></span><span title="How closely ListenBrainz’s listeners link them to the artist of yours they’re most like">${a.match}% match</span>`;
   return `<article class="card dc" data-mu-artist="${esc(a.artist)}"><div class="card__in">
       <div class="dc__top">${art(a.artist, '')}<div><div class="dc__name">${esc(a.artist)}</div>
         <div class="match">${match} · ${a.plays ? plays(a.plays) : 'never played'}</div></div>
         <button class="btn btn--icon btn--stop dc__nope" type="button" data-mu-nope title="Not for me — don’t suggest them again">${ico('x')}</button></div>
       ${(a.tags || []).length ? `<div class="dc__tags">${a.tags.map(t => `<span class="gbub">${esc(tcase(t))}</span>`).join('')}</div>` : ''}
-      <div class="reasons">${a.reasons.filter(r => r.src !== 'you').map(r => `<div class="reason"><span class="src src--${r.src}">${{ lfm: 'last.fm', mb: 'musicbrainz' }[r.src] || r.src}</span><span>${esc(r.text)}</span></div>`).join('')}</div>
+      <div class="reasons">${a.reasons.filter(r => r.src !== 'you').map(r => `<div class="reason"><span class="src src--${r.src}">${{ lb: 'listenbrainz', lfm: 'last.fm', mb: 'musicbrainz' }[r.src] || r.src}</span><span>${esc(r.text)}</span></div>`).join('')}</div>
       ${a.album ? `<div class="dc__opts">${dopt('disc', a.album, 'Album', 'album', ` data-album="${esc(a.album)}" data-uri="${esc(a.album_uri || '')}"`)}</div>` : ''}
     </div></article>`;
 }

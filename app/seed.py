@@ -61,7 +61,7 @@ def links() -> list[dict[str, Any]]:
         dict(name="Music Companion", subtitle=":8642", url="http://127.0.0.1:8642/", icon="disc", health_url="http://127.0.0.1:8642/"),
         dict(name="Discogs", subtitle="collection", url="https://www.discogs.com/", icon="disc"),
         dict(name="Setlist.fm", subtitle="attended", url="https://www.setlist.fm/", icon="bolt"),
-        dict(name="Last.fm", subtitle="scrobbles", url="https://www.last.fm/", icon="disc"),
+        dict(name="ListenBrainz", subtitle="scrobbles", url="https://listenbrainz.org/", icon="disc"),
         dict(name="Bandcamp", subtitle="feed", url="https://bandcamp.com/", icon="globe"),
         dict(name="Spotify", subtitle="web player", url="https://open.spotify.com/", icon="play"),
         dict(name="GitHub", subtitle="mjhadfield", url="https://github.com/mjhadfield", icon="term"),

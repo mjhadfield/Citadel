@@ -11,7 +11,7 @@ import pytest
 from app import config, db
 from app.music import discover, player, store
 from app.music.rotator import Rotator
-from app.music.services import lastfm
+from app.music.services import listenbrainz
 from app.music.services import spotify as sp
 from app.music.services.base import ServiceError
 
@@ -151,16 +151,17 @@ async def test_the_rotator_does_nothing_while_spotify_is_resting(connected, monk
     assert await Rotator().tick() == []
 
 
-# ---- Last.fm ------------------------------------------------------------------------------------------------------------------
+# ---- ListenBrainz -------------------------------------------------------------------------------------------------------------
 
 @sync
-async def test_lastfm_backs_off_when_it_says_too_many(monkeypatch):
-    store.put_settings({**store.settings(), "services": {**store.settings().get("services", {}), "lastfm": {"enabled": True, "api_key": "k" * 32}}})
+async def test_listenbrainz_backs_off_when_it_says_too_many(monkeypatch):
+    store.put_settings({**store.settings(), "services": {**store.settings().get("services", {}), "listenbrainz": {"enabled": True, "token": "t" * 32}}})
     sent = []
     class R:
-        status_code = 200
+        status_code = 429
+        headers = {"Retry-After": "120"}
         def json(self):
-            return {"error": 29, "message": "Rate Limit Exceeded"}
+            return {"error": "Rate Limit Exceeded"}
     class C:
         def __init__(self, **k):
             sent.append(k.get("headers", {}))
@@ -170,13 +171,15 @@ async def test_lastfm_backs_off_when_it_says_too_many(monkeypatch):
             return False
         async def get(self, *a, **k):
             return R()
-    monkeypatch.setattr(lastfm.httpx, "AsyncClient", C)
-    monkeypatch.setattr(lastfm, "_resting_until", 0.0)
+    monkeypatch.setattr(listenbrainz.httpx, "AsyncClient", C)
+    monkeypatch.setattr(listenbrainz, "_resting_until", 0.0)
+    monkeypatch.setattr(listenbrainz, "_last", 0.0)
     with pytest.raises(ServiceError, match="leave it alone"):
-        await lastfm.call("artist.getSimilar", artist="Gojira")
+        await listenbrainz._get("https://api.listenbrainz.org/1/metadata/artist/", params={"artist_mbids": "abc"})
     assert sent[0]["User-Agent"].startswith("Citadel/")
+    assert sent[0]["Authorization"] == f"Token {'t' * 32}"
     with pytest.raises(ServiceError, match="slow down"):
-        await lastfm.call("artist.getSimilar", artist="Gojira")
+        await listenbrainz._get("https://api.listenbrainz.org/1/metadata/artist/", params={"artist_mbids": "abc"})
     assert len(sent) == 1                                          # the second wasn't sent
 
 
@@ -244,9 +247,9 @@ async def test_a_build_cut_short_by_spotify_keeps_the_last_full_result(connected
 
 @pytest.fixture()
 def lib_less(monkeypatch):
-    """Last.fm and MusicBrainz off, so a build reaches the Spotify step straight away."""
+    """ListenBrainz and MusicBrainz off, so a build reaches the Spotify step straight away."""
     from app.music.services import musicbrainz as mbs
-    monkeypatch.setattr(lastfm.service, "ready", lambda: False)
+    monkeypatch.setattr(listenbrainz.service, "ready", lambda: False)
     monkeypatch.setattr(mbs.service, "enabled", lambda: False)
 
 
