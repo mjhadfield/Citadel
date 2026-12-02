@@ -385,9 +385,9 @@ export function serviceChecks(s) {
 const fx = (v, unit = '', d = 0) => v != null ? `${v.toFixed(d)}${unit}` : '—';
 const pctOf = (a, b) => a != null && b ? a / b * 100 : null;
 
-function bar(label, sub, value, pct, hot = false) {
+function bar(label, sub, value, pct, hot = false, key = '') {
   const v = Math.max(0, Math.min(100, Number(pct) || 0));
-  return `<div class="bar"><div class="bar__top"><span>${esc(label)}${sub ? ` <span class="dim">${esc(sub)}</span>` : ''}</span><b>${esc(value)}</b></div>
+  return `<div class="bar"${key ? ` data-mon-bar="${esc(key)}"` : ''}><div class="bar__top"><span>${esc(label)}${sub ? ` <span class="dim">${esc(sub)}</span>` : ''}</span><b>${esc(value)}</b></div>
     <div class="bar__track"><div class="bar__fill${hot ? ' bar__fill--hot' : ''}" style="--v:${v}%"></div></div></div>`;
 }
 
@@ -408,9 +408,9 @@ function system(s) {
 
 const tempClass = t => (t == null ? '' : t >= 85 ? ' mon-temp--hot' : t >= 70 ? ' mon-temp--warm' : '');
 // A column's heading carries its temperature, so the card stays short enough for the 1440p grid even in a browser window.
-const monHead = (label, temp, withTemp = true) =>
+const monHead = (label, temp, withTemp = true, key = '') =>
   `<div class="mon-head"><span class="mon-col__label">${esc(label)}</span>${withTemp
-    ? `<span class="mon-temp${tempClass(temp)}" title="${esc(label)} temperature"><small>temp</small>${temp != null ? `${temp.toFixed(1)}°` : '—'}</span>` : ''}</div>`;
+    ? `<span class="mon-temp${tempClass(temp)}"${key ? ` data-mon-temp="${esc(key)}"` : ''} title="${esc(label)} temperature"><small>temp</small>${temp != null ? `${temp.toFixed(1)}°` : '—'}</span>` : ''}</div>`;
 // A full-view section's heading: its name, then its temperatures on the right like a machine panel's (main one last).
 const secHead = (label, temps) =>
   `<div class="mon-head mon-head--sec"><span class="hud">${esc(label)}</span><span class="mon-temps">${temps.map(([k, t, main]) =>
@@ -466,25 +466,26 @@ function monitoring(s, ctx) {
     const busiest = busiestCore(m.cpu.per_core);
     const vramPct = m.gpu ? pctOf(m.gpu.mem_used_mb, m.gpu.mem_total_mb) : null;
     const powerPct = m.gpu ? pctOf(m.gpu.power_w, m.gpu.power_limit_w) : null;
+    const shape = !m.gpu ? 'nogpu' : m.gpu.power_limit_w ? 'gpu-pwr' : 'gpu';
     const gpuBars = m.gpu
-      ? `${bar('Usage', '', m.gpu.percent != null ? `${m.gpu.percent}%` : '—', m.gpu.percent, m.gpu.percent >= 85)}
-         ${bar('VRAM', '', vramPct != null ? `${Math.round(vramPct)}%` : '—', vramPct, vramPct >= 85)}
-         ${m.gpu.power_limit_w ? bar('Power', '', fx(m.gpu.power_w, ' W'), powerPct, powerPct >= 90) : ''}`
+      ? `${bar('Usage', '', m.gpu.percent != null ? `${m.gpu.percent}%` : '—', m.gpu.percent, m.gpu.percent >= 85, 'gpu')}
+         ${bar('VRAM', '', vramPct != null ? `${Math.round(vramPct)}%` : '—', vramPct, vramPct >= 85, 'vram')}
+         ${m.gpu.power_limit_w ? bar('Power', '', fx(m.gpu.power_w, ' W'), powerPct, powerPct >= 90, 'power') : ''}`
       : '<p class="dim">No GPU detected.</p>';
     const ms = s.machines || [];
     return {
       meta: ms.length ? `machines ${ms.filter(m => m.up).length} / ${ms.length} on` : '',
-      body: `<div class="mon-split">
+      body: `<div class="mon-split" data-mon-compact="${shape}">
         <div class="mon-col">
-          ${monHead('CPU', cpuTemp)}
+          ${monHead('CPU', cpuTemp, true, 'cpu')}
           <div class="mon-bars">
-            ${bar('Usage', '', m.cpu.percent != null ? `${m.cpu.percent}%` : '—', cpuPct, cpuPct >= 85)}
-            ${bar('Busiest core', '', busiest != null ? `${busiest}%` : '—', busiest ?? 0, (busiest ?? 0) >= 85)}
-            ${bar('RAM', '', `${Math.round(memPct)}%`, memPct, memPct >= 85)}
+            ${bar('Usage', '', m.cpu.percent != null ? `${m.cpu.percent}%` : '—', cpuPct, cpuPct >= 85, 'cpu')}
+            ${bar('Busiest core', '', busiest != null ? `${busiest}%` : '—', busiest ?? 0, (busiest ?? 0) >= 85, 'core')}
+            ${bar('RAM', '', `${Math.round(memPct)}%`, memPct, memPct >= 85, 'ram')}
           </div>
         </div>
         <div class="mon-col">
-          ${monHead('GPU', gpuTemp, !!m.gpu)}
+          ${monHead('GPU', gpuTemp, !!m.gpu, 'gpu')}
           <div class="mon-bars">${gpuBars}</div>
         </div>
       </div>`,
@@ -530,6 +531,62 @@ function monitoring(s, ctx) {
   };
 }
 
+function patchTemp(root, key, temp) {
+  const el = root.querySelector(`[data-mon-temp="${key}"]`);
+  if (!el) return;
+  const cls = `mon-temp${tempClass(temp)}`;
+  if (el.className !== cls) el.className = cls;
+  const text = temp != null ? `${temp.toFixed(1)}°` : '—';
+  if (el.lastChild?.nodeType === Node.TEXT_NODE && el.lastChild.nodeValue !== text) el.lastChild.nodeValue = text;
+}
+
+function patchBar(root, key, value, pct, hot = false) {
+  const el = root.querySelector(`[data-mon-bar="${key}"]`);
+  if (!el) return;
+  const b = el.querySelector('.bar__top b');
+  const text = String(value);
+  if (b && b.textContent !== text) b.textContent = text;
+  const fill = el.querySelector('.bar__fill');
+  if (fill) {
+    const v = `${Math.max(0, Math.min(100, Number(pct) || 0))}%`;
+    if (fill.style.getPropertyValue('--v') !== v) fill.style.setProperty('--v', v);
+    fill.classList.toggle('bar__fill--hot', Boolean(hot));
+  }
+}
+
+/** Patch the compact Monitoring tile in place to avoid tearing down animated gauge layers every 2 s. */
+function patchMonitoring(metaEl, bodyEl, s, ctx) {
+  const m = s.monitoring;
+  if (ctx.expanded || !m) return false;
+  const shape = !m.gpu ? 'nogpu' : m.gpu.power_limit_w ? 'gpu-pwr' : 'gpu';
+  const split = bodyEl.firstElementChild;
+  if (!split || split.dataset.monCompact !== shape) return false;
+
+  const cpuTemp = m.cpu.temp.package;
+  const gpuTemp = m.gpu?.temp ?? null;
+  const cpuPct = m.cpu.percent ?? 0;
+  const memPct = m.mem.used / m.mem.total * 100;
+  const busiest = busiestCore(m.cpu.per_core);
+  const vramPct = m.gpu ? pctOf(m.gpu.mem_used_mb, m.gpu.mem_total_mb) : null;
+  const powerPct = m.gpu ? pctOf(m.gpu.power_w, m.gpu.power_limit_w) : null;
+  const ms = s.machines || [];
+  const meta = ms.length ? `machines ${ms.filter(x => x.up).length} / ${ms.length} on` : '';
+  if (metaEl.textContent !== meta) metaEl.textContent = meta;
+
+  patchTemp(split, 'cpu', cpuTemp);
+  patchBar(split, 'cpu', m.cpu.percent != null ? `${m.cpu.percent}%` : '—', cpuPct, cpuPct >= 85);
+  patchBar(split, 'core', busiest != null ? `${busiest}%` : '—', busiest ?? 0, (busiest ?? 0) >= 85);
+  patchBar(split, 'ram', `${Math.round(memPct)}%`, memPct, memPct >= 85);
+
+  if (m.gpu) {
+    patchTemp(split, 'gpu', gpuTemp);
+    patchBar(split, 'gpu', m.gpu.percent != null ? `${m.gpu.percent}%` : '—', m.gpu.percent, m.gpu.percent >= 85);
+    patchBar(split, 'vram', vramPct != null ? `${Math.round(vramPct)}%` : '—', vramPct, vramPct >= 85);
+    if (m.gpu.power_limit_w) patchBar(split, 'power', fx(m.gpu.power_w, ' W'), powerPct, powerPct >= 90);
+  }
+  return true;
+}
+
 // ---- Registry (order = order in the flowing grid on small screens) -----------------------------------------
 
 const content = Object.fromEntries(contentCards.map(c => [c.id, c]));
@@ -552,5 +609,5 @@ export const cards = [
   { id: 'system', area: 'sys', label: 'Storage', render: system },
   // No tile of its own on wide screens: the header readout opens it (dashboard.css .card--popout). Last, so it doesn't
   // take a number from the tiles.
-  { id: 'monitoring', area: 'mon', cls: 'card--popout', label: 'Monitoring', render: monitoring },
+  { id: 'monitoring', area: 'mon', cls: 'card--popout', label: 'Monitoring', render: monitoring, patch: patchMonitoring },
 ];

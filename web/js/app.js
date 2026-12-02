@@ -34,7 +34,11 @@ async function pollMachines() {
 
 function renderCard(id) {
   if (!state) return;
-  if (id === 'monitoring') { shell.update(id, defs.get(id).render({ ...state, monitoring, machines }, shell.ctx(id))); return; }
+  if (id === 'monitoring') {
+    const data = { ...state, monitoring, machines };
+    if (!shell.patch(id, data)) shell.update(id, defs.get(id).render(data, shell.ctx(id)));
+    return;
+  }
   shell.update(id, defs.get(id).render(state, shell.ctx(id)), { fresh: freshData });
   if (id === 'vinyl') {
     // Shell's own expand/collapse (#apply) already hides .maxbar (filters + search) on the small tile and

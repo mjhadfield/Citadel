@@ -137,6 +137,15 @@ export class Shell {
     this.clip(c);
   }
 
+  /** Update a card's DOM in place if its definition provides `patch`; returns true when handled. */
+  patch(id, state) {
+    const c = this.cards.get(id);
+    if (!c?.def.patch || !c.def.patch(c.meta, c.body, state, this.ctx(id))) return false;
+    c.last = null;                      // DOM changed in place, so the next full update() won't match stale cached HTML
+    motion.syncGauges(c.body);
+    return true;
+  }
+
   // ---- expand / collapse -----------------------------------------------------------------------
 
   #apply(card, on) {

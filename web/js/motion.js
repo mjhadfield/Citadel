@@ -152,12 +152,19 @@ function trackGauges(scope) {
   scope.querySelectorAll('.bar__track').forEach(el => {
     const t = parseFloat(el.querySelector('.bar__fill')?.style.getPropertyValue('--v')) || 0, k = gaugeKey(el);
     let g = gauges.get(k);
-    if (!g || now - g.seen > GAUGE.stale) gauges.set(k, g = { a: t, b: t, pk: t, hold: 0 });
+    const fresh = !g || now - g.seen > GAUGE.stale;
+    const sameEl = !fresh && g.el === el;
+    if (fresh) gauges.set(k, g = { a: t, b: t, pk: t, hold: 0 });
     Object.assign(g, { t, el, seen: now });
-    paintGauge(g, true);
+    if (!sameEl) paintGauge(g, true);
     if (Math.abs(g.t - g.b) >= GAUGE.snap || g.pk - g.b >= 2 * GAUGE.snap) needStep = true;
   });
   if (needStep && !gaugeOn) { gaugeOn = true; gaugeT = 0; requestAnimationFrame(stepGauges); }
+}
+/** Update gauge targets for bars patched in place (persistent DOM, so animations keep running). */
+export function syncGauges(scope) {
+  if (root.dataset.motion === 'off' || !isOn('gauge')) return;
+  trackGauges(scope);
 }
 function stepGauges(ts) {
   const dt = gaugeT ? Math.min(.1, (ts - gaugeT) / 1000) : 0, k = 1 - Math.exp(-dt / GAUGE.tau);

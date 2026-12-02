@@ -8,6 +8,7 @@ the actual sensor read (mostly nvidia-smi's ~30ms subprocess spawn) never happen
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import glob
 import logging
 import shutil
@@ -116,6 +117,7 @@ def _collect() -> dict[str, Any]:
 
 
 INTERVAL = 1.0   # background collection cadence — independent of how often any client polls the endpoint
+SMOOTH_WINDOW = 5   # rolling window (seconds at 1 s cadence) for utilisation percentages so brief compositing spikes settle
 
 
 def memory_tight(mem: dict[str, int]) -> bool:
@@ -153,13 +155,31 @@ class Monitor:
     def __init__(self) -> None:
         self.latest: dict[str, Any] | None = None
         self.mem_tight_since: float | None = None      # when memory_tight() started holding (None while it doesn't)
+        self._samples: deque[tuple[float | None, list[float | None], float | None]] = deque(maxlen=SMOOTH_WINDOW)
         self._task: asyncio.Task | None = None
         self._warned = False
+
+    def _smooth(self, reading: dict[str, Any]) -> dict[str, Any]:
+        """Average CPU %, per-core %, and GPU % over the recent SMOOTH_WINDOW samples; keep temps, memory, and power live."""
+        cpu = reading["cpu"]
+        gpu = reading["gpu"]
+        self._samples.append((cpu["percent"], list(cpu["per_core"]), gpu["percent"] if gpu else None))
+        cpu_vals = [s[0] for s in self._samples if s[0] is not None]
+        cpu_pct = round(sum(cpu_vals) / len(cpu_vals), 1) if cpu_vals else None
+        per_core: list[float | None] = []
+        for i in range(len(cpu["per_core"])):
+            cvals = [s[1][i] for s in self._samples if i < len(s[1]) and s[1][i] is not None]
+            per_core.append(round(sum(cvals) / len(cvals), 1) if cvals else None)
+        if gpu is not None:
+            gpu_vals = [s[2] for s in self._samples if s[2] is not None]
+            gpu_pct = float(round(sum(gpu_vals) / len(gpu_vals))) if gpu_vals else None
+            gpu = {**gpu, "percent": gpu_pct}
+        return {**reading, "cpu": {**cpu, "percent": cpu_pct, "per_core": per_core}, "gpu": gpu}
 
     async def _loop(self) -> None:
         while True:
             try:
-                self.latest = await asyncio.to_thread(_collect)
+                self.latest = self._smooth(await asyncio.to_thread(_collect))
                 self._warned = False
                 tight = memory_tight(self.latest["mem"])
                 self.mem_tight_since = (self.mem_tight_since or time.time()) if tight else None

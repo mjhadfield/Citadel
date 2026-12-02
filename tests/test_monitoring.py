@@ -1,6 +1,6 @@
 """The Monitoring tile's endpoint: owner-only, serves a background loop's latest reading (app/monitor.py) so
 the request path never does a live sensor read (nvidia-smi's subprocess spawn) and always returns instantly."""
-from app.monitor import _collect
+from app.monitor import Monitor, SMOOTH_WINDOW, _collect
 
 BASE = "/api/owner"
 
@@ -72,3 +72,66 @@ def test_background_loop_populates_latest_on_its_own(owner_client):
             break
         time.sleep(0.02)
     assert mon.latest is not None
+
+
+def _fake_reading(cpu_pct, per_core, gpu_pct, cpu_temp=55.0, gpu_temp=48.0, power_w=120.0):
+    return {
+        "cpu": {"percent": cpu_pct, "per_core": per_core, "temp": {"package": cpu_temp, "chiplets": []}},
+        "gpu": None if gpu_pct is False else {
+            "name": "RTX 3080 Ti", "percent": gpu_pct, "temp": gpu_temp,
+            "mem_used_mb": 2000.0, "mem_total_mb": 12288.0,
+            "power_w": power_w, "power_limit_w": 350.0,
+            "clock_sm_mhz": 2010.0, "clock_mem_mhz": 9501.0, "fan_percent": 30.0,
+        },
+        "mem": {"total": 1000, "used": 400, "available": 600, "swap_total": 0, "swap_used": 0, "buffers": 10, "cached": 20},
+        "load": [0.5, 0.4, 0.3],
+    }
+
+
+def test_monitor_smooth_rolls_over_window_and_keeps_temps_live():
+    mon = Monitor()
+    assert SMOOTH_WINDOW == 5
+
+    # Startup tick: CPU percent and per-core are None, GPU percent is present
+    r0 = mon._smooth(_fake_reading(None, [None, None], 50.0, cpu_temp=61.5, gpu_temp=49.0, power_w=155.0))
+    assert r0["cpu"]["percent"] is None
+    assert r0["cpu"]["per_core"] == [None, None]
+    assert r0["gpu"]["percent"] == 50.0
+    assert r0["cpu"]["temp"]["package"] == 61.5
+    assert r0["gpu"]["temp"] == 49.0
+    assert r0["gpu"]["power_w"] == 155.0
+
+    # Subsequent ticks average only non-None samples in the window
+    r1 = mon._smooth(_fake_reading(10.0, [20.0, 0.0], 10.0, cpu_temp=62.5, gpu_temp=51.0, power_w=110.0))
+    assert r1["cpu"]["percent"] == 10.0
+    assert r1["cpu"]["per_core"] == [20.0, 0.0]
+    assert r1["gpu"]["percent"] == 30.0
+    # Temps, power, mem, load stay live (unsmoothed)
+    assert r1["cpu"]["temp"]["package"] == 62.5
+    assert r1["gpu"]["temp"] == 51.0
+    assert r1["gpu"]["power_w"] == 110.0
+
+    # Fill remaining window slots (total 5 samples: [None, 10, 20, 30, 40] CPU; [50, 10, 10, 10, 20] GPU)
+    mon._smooth(_fake_reading(20.0, [40.0, 10.0], 10.0))
+    mon._smooth(_fake_reading(30.0, [60.0, 20.0], 10.0))
+    r4 = mon._smooth(_fake_reading(40.0, [80.0, 30.0], 20.0))
+    assert r4["cpu"]["percent"] == 25.0
+    assert r4["cpu"]["per_core"] == [50.0, 15.0]
+    assert r4["gpu"]["percent"] == 20.0
+
+    # 6th sample pushes out the initial startup/50% GPU spike
+    r5 = mon._smooth(_fake_reading(50.0, [100.0, 40.0], 10.0))
+    assert r5["cpu"]["percent"] == 30.0
+    assert r5["cpu"]["per_core"] == [60.0, 20.0]
+    assert r5["gpu"]["percent"] == 12.0
+
+
+def test_monitor_smooth_handles_missing_gpu_and_null_gpu_percent():
+    mon = Monitor()
+    no_gpu = mon._smooth(_fake_reading(12.0, [24.0], False))
+    assert no_gpu["gpu"] is None
+    assert no_gpu["cpu"]["percent"] == 12.0
+
+    null_gpu = mon._smooth(_fake_reading(18.0, [36.0], None))
+    assert null_gpu["gpu"]["percent"] is None
+    assert null_gpu["cpu"]["percent"] == 15.0
