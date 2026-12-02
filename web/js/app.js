@@ -715,6 +715,19 @@ function route() {
   schedule.onView(v);                               // the Unified Schedule page (schedule.js): Calendar, Gigs, F1, Bins, Releases, Vinyl, House, Poker
   padd.onView(v);                                   // the PADD page (padd.js): cross-device Dropzone, Notes & Checklists, HA Shopping list
 }
+
+// Switch views without pushing a browser history entry: the browser shares one Back/Forward stack
+// between Citadel and every iframe, so pushing entries here piled them on top of Jellyfin (and other
+// framed apps), making their own Back buttons step out to the previous Citadel tab (Mike, 2026-11-30).
+function goView(v) {
+  const target = VIEWS.includes(v) ? v : 'home';
+  const nextHash = `#${target}`;
+  if (location.hash !== nextHash) history.replaceState(null, '', nextHash);
+  if (target === lastView) { moreSheet(false); return; }
+  route();
+  requestAnimationFrame(layoutRail);
+}
+
 function markCurrent() {
   $$('.rail a[data-view], .tabbar a[data-view], #more-sheet a[data-view]').forEach(a => {
     if (a.dataset.view === lastView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -816,7 +829,7 @@ mainEl.addEventListener('touchend', e => {
   const i = pages.indexOf(lastView), to = i < 0 ? null : pages[i + (dx < 0 ? 1 : -1)];
   if (!to) return;
   slideDir = dx < 0 ? 'next' : 'prev';
-  location.hash = to;
+  goView(to);
 }, { passive: true });
 
 addEventListener('hashchange', route);
@@ -1072,8 +1085,17 @@ document.addEventListener('click', async e => {
     e.preventDefault();
     styles(false, true);
     settingsNext = toSettings.getAttribute('href');
-    if (location.hash === '#settings') openSettings(); else location.hash = '#settings';
+    if (lastView === 'settings') openSettings(); else goView('settings');
     return;
+  }
+  const toView = !e.defaultPrevented && e.target.closest('a[href^="#"]');
+  if (toView && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+    const v = toView.getAttribute('href').slice(1);
+    if (VIEWS.includes(v)) {
+      e.preventDefault();
+      goView(v);
+      return;
+    }
   }
   const dismiss = e.target.closest('[data-alert-dismiss]');
   if (dismiss) { dismissAlert(dismiss.dataset.alertDismiss); return; }
