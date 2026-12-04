@@ -121,6 +121,7 @@ function linkForm(l = {}) {
       ${check('for_lab', 'Use as HomeLab view', l.for_lab, '')}
       ${check('for_sensors', 'Use as Fleet view', l.for_sensors, '')}
       ${check('for_vitals', 'Use as Vitals view', l.for_vitals, '')}
+      ${check('for_mtg', 'Use as MTG view', l.for_mtg, '')}
     </div>
     <div class="form-actions">${act('cancel', 'Cancel')}<button class="btn btn--solid" type="submit">Save link</button></div></form>`;
 }
@@ -306,6 +307,43 @@ function notificationsCard() {
       <div class="checks"><span class="field__l">Remind me about</span>${ALERT_KINDS.map(([k, t, hint]) => check(`al_${k}`, t, s[k], hint)).join('')}</div>
       <div class="form-grid" style="margin-top:14px">${field('“Top artists” for fresh announcements', input('top_artists', s.top_artists, 'type="number" min="1" max="500"'), 'Every pinned artist, plus this many of your most-played followed artists.')}</div>
       <div class="form-actions"><button class="btn btn--solid" type="submit">Save</button></div></form>`);
+}
+
+const PUSH_KINDS = [
+  ['onsale', 'Ticket on-sales & presales', 'Morning heads-up plus an urgent alert right before tickets drop (bypasses quiet hours).'],
+  ['radar_new', 'New gigs on your radar', 'When Ticketmaster spots a new show near you by a top artist.'],
+  ['gig_day', 'Gig days', 'Tomorrow and today reminders for your upcoming gigs.'],
+  ['bins', 'Bin days', 'Evening-before and morning bin reminders.'],
+  ['f1', 'F1 sessions', 'Three hours before qualifying, sprints and the race.'],
+  ['releases', 'Album releases', 'The day before and the day an album comes out.'],
+  ['vinyl', 'Vinyl pre-orders', 'Pre-orders due in the next week.'],
+  ['down', 'Something’s down', 'A project or service offline, or low memory or disk space.'],
+  ['machines', 'Other machines', 'Disk, temperature, RAID, or offline alerts on watched machines.'],
+];
+
+function pushCard() {
+  const p = cfg.push || { configured: false, key_path: '', devices: [], settings: {} };
+  const s = p.settings || {};
+  const status = !p.configured
+    ? `<div class="status-line"><span class="dot"></span>Add your Firebase service-account JSON at <code>${esc(p.key_path)}</code> to enable Android push.</div>`
+    : p.devices.length
+      ? `<div class="status-line"><span class="dot dot--ok"></span>Ready · ${p.devices.length} phone${p.devices.length === 1 ? '' : 's'} registered (${p.devices.map(d => esc(d.name)).join(', ')})</div>`
+      : '<div class="status-line"><span class="dot dot--warn"></span>Open Citadel on your Android phone (on home Wi-Fi) to register it.</div>';
+  const hours = Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, '0')}:00`]);
+  const leads = [[5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [120, '2 hours before']];
+  return card('Phone push notifications',
+    'Instant alerts sent straight to the Citadel Android app via Firebase Cloud Messaging — works even when Tailscale is off.',
+    `${status}
+    <form class="form" data-form="push" style="padding:0 18px 12px">
+      <div class="checks" style="margin-bottom:12px">${check('push_enabled', 'Enable Android push notifications', s.enabled !== false)}</div>
+      <div class="checks"><span class="field__l">Send to my phone</span>${PUSH_KINDS.map(([k, t, hint]) => check(`push_${k}`, t, !!s[k], hint)).join('')}</div>
+      <div class="form-grid" style="margin-top:14px">
+        ${field('Pre-sale urgent warning', select('onsale_lead_min', leads, s.onsale_lead_min ?? 15))}
+        ${field('Morning heads-up from', select('morning_hour', hours, s.morning_hour ?? 8))}
+        ${field('Quiet hours from', select('quiet_start', hours, s.quiet_start ?? 23))}
+        ${field('Quiet hours until', select('quiet_end', hours, s.quiet_end ?? 8), 'Equal times disable quiet hours.')}
+      </div>
+      <div class="form-actions">${act('test-push', 'Send test', p.configured && p.devices.length ? '' : 'disabled')}<button class="btn btn--solid" type="submit">Save</button></div></form>`);
 }
 
 const calRow = (c = {}) => `<div class="cal-row" data-cal data-id="${esc(c.id || '')}">
@@ -1170,7 +1208,7 @@ function aboutTab() {
 function render() {
   if (editing?.kind !== 'style') { syncStyles(cfg.appearance.styles, cfg.appearance.migrated_presets); applySpec(); }   // ends any live preview; picks up edits made elsewhere
   $('#tabs').innerHTML = TABS.map(([id, label, icon]) => `<button role="tab" data-tab="${id}" aria-selected="${id === tab}"${id === 'maintenance' && needsAttention() ? ' class="has-attn"' : ''}>${ico(icon)}${esc(label)}</button>`).join('');
-  panel.innerHTML = { links: linksTab, projects: projectsTab, remote: remoteTab, widgets: () => shortcutsCard() + weatherCard() + binsCard() + notificationsCard() + googleCalendarCard() + diaryCard(), appearance: appearanceTab, profiles: profilesTab, navigation: navigationTab, music: () => gigsCard() + artistsCard() + releasesCard() + vinylCard() + purchasesCard() + radarCard(), listen: musicPageTab, news: newsTab, screens: () => screensCard() + pairCard() + devicesCard() + enrolCard(), maintenance: maintenanceTab, about: aboutTab }[tab]();
+  panel.innerHTML = { links: linksTab, projects: projectsTab, remote: remoteTab, widgets: () => shortcutsCard() + weatherCard() + binsCard() + notificationsCard() + pushCard() + googleCalendarCard() + diaryCard(), appearance: appearanceTab, profiles: profilesTab, navigation: navigationTab, music: () => gigsCard() + artistsCard() + releasesCard() + vinylCard() + purchasesCard() + radarCard(), listen: musicPageTab, news: newsTab, screens: () => screensCard() + pairCard() + devicesCard() + enrolCard(), maintenance: maintenanceTab, about: aboutTab }[tab]();
   motion.phaseAll(panel);
 }
 
@@ -1554,6 +1592,7 @@ panel.addEventListener('click', e => {
     }); break;
     case 'rename-device': { const n = prompt('Name this device', d.name); if (n?.trim()) run(() => api.patch(`/api/owner/devices/${d.id}`, { name: n.trim() }), 'Renamed'); break; }
     case 'revoke-device': if (confirm(`Revoke “${d.name}”? It will be signed out straight away.`)) run(() => api.del(`/api/owner/devices/${d.id}`), 'Device revoked'); break;
+    case 'test-push': api.post('/api/owner/push/test', {}).then(r => toast(r.failed ? `Sent ${r.sent}, failed ${r.failed}` : `Test sent to ${r.sent} phone${r.sent === 1 ? '' : 's'}`)).catch(err => toast(err.message)); break;
   }
 });
 
@@ -1572,7 +1611,7 @@ panel.addEventListener('submit', e => {
   const f = e.target, kind = f.dataset.form;
   if (kind === 'link') {
     const body = { name: val(f, 'name'), subtitle: val(f, 'subtitle'), url: val(f, 'url'), icon: val(f, 'icon'), health_url: val(f, 'health_url') || null,
-      is_primary: on(f, 'is_primary'), show_guest: on(f, 'show_guest'), tier: on(f, 'more') ? 'more' : 'main', pinned: on(f, 'pinned'), for_media: on(f, 'for_media'), for_music: on(f, 'for_music'), for_sql: on(f, 'for_sql'), for_ai: on(f, 'for_ai'), for_house: on(f, 'for_house'), for_casino: on(f, 'for_casino'), for_labels: on(f, 'for_labels'), for_holodeck: on(f, 'for_holodeck'), for_lab: on(f, 'for_lab'), for_sensors: on(f, 'for_sensors'), for_vitals: on(f, 'for_vitals') };
+      is_primary: on(f, 'is_primary'), show_guest: on(f, 'show_guest'), tier: on(f, 'more') ? 'more' : 'main', pinned: on(f, 'pinned'), for_media: on(f, 'for_media'), for_music: on(f, 'for_music'), for_sql: on(f, 'for_sql'), for_ai: on(f, 'for_ai'), for_house: on(f, 'for_house'), for_casino: on(f, 'for_casino'), for_labels: on(f, 'for_labels'), for_holodeck: on(f, 'for_holodeck'), for_lab: on(f, 'for_lab'), for_sensors: on(f, 'for_sensors'), for_vitals: on(f, 'for_vitals'), for_mtg: on(f, 'for_mtg') };
     const id = f.dataset.id;
     run(async () => { await (id ? api.put(`/api/owner/links/${id}`, body) : api.post('/api/owner/links', body)); editing = null; }, 'Link saved');
   } else if (kind === 'profile-create') {
@@ -1670,6 +1709,15 @@ panel.addEventListener('submit', e => {
     run(async () => { await api.post('/api/owner/artists', { name: val(f, 'name') }); }, 'Following — checking for new music');
   } else if (kind === 'alerts') {
     run(() => api.put('/api/owner/alerts/settings', { ...Object.fromEntries(ALERT_KINDS.map(([k]) => [k, on(f, `al_${k}`)])), top_artists: Number(val(f, 'top_artists')) || 50 }), 'Saved');
+  } else if (kind === 'push') {
+    run(() => api.put('/api/owner/push/settings', {
+      enabled: on(f, 'push_enabled'),
+      ...Object.fromEntries(PUSH_KINDS.map(([k]) => [k, on(f, `push_${k}`)])),
+      onsale_lead_min: Number(val(f, 'onsale_lead_min')) || 15,
+      morning_hour: Number(val(f, 'morning_hour')),
+      quiet_start: Number(val(f, 'quiet_start')),
+      quiet_end: Number(val(f, 'quiet_end')),
+    }), 'Saved');
   } else if (kind === 'releases') {
     run(() => api.put('/api/owner/widgets/releases/settings', { lookback_days: Number(val(f, 'lookback_days')), horizon_days: Number(val(f, 'horizon_days')), batch: Number(val(f, 'batch')), types: ['Album', 'EP', 'Single'].filter(t => on(f, `type_${t}`)), include_extras: on(f, 'include_extras') }), 'Saved');
   } else if (kind === 'vinyl') {

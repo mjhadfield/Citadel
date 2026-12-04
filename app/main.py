@@ -23,6 +23,7 @@ from . import volume as _volume
 from . import goxlr as _goxlr
 from . import audio as _audio
 from . import controls as _controls
+from . import push as _push
 
 log = logging.getLogger("hub")
 # httpx logs every request URL at INFO. Calendar addresses are secrets, so those loggers stay quiet; while the app runs,
@@ -43,6 +44,7 @@ for _noisy in ("httpx", "httpcore"):
 # Holodeck (Holodeck page, :8720 — also allows loopback origins so Gaming's browser stays in a secure context for Gamepad API),
 # Fleet (Sensors page, :8730 — Rust telemetry, LAN/latency, disk explorer & service logs; same Citadel theme kit v2),
 # Vitals (Vitals page, :8740 HTTP / :8741 HTTPS — weight, nutrition, meal prep & Strong workouts; same Citadel theme kit v2),
+# MTG Companion (MTG page, :8750 — MTGA draft advisor & live match deck tracker; same Citadel theme kit v2),
 # Home Assistant (HomeLab page, Probe-1 at .79 — it serves on port 80 and 8123 only redirects there; its Settings →
 # System → Network → HTTP server → More options → "Send X-Frame-Options" must be off, or browsers refuse the frame), and
 # Casino World (Casino page, https :8661 — self-signed, so a browser must have accepted its certificate once) —
@@ -57,7 +59,7 @@ for _noisy in ("httpx", "httpcore"):
 CSP = ("default-src 'self'; img-src 'self' data: https://cdn.shopify.com https://imagescdn.juno.co.uk https://static.wixstatic.com https://coverartarchive.org https://archive.org https://*.archive.org https://i.scdn.co "
        "https://ichef.bbci.co.uk https://i.guim.co.uk https://e3.365dm.com https://cdn.arstechnica.net https://www.newscientist.com https://www.quantamagazine.org https://www.sciencenews.org https://knowablemagazine.org https://th-thumbnailer.cdn-si-edu.com; "
        "style-src 'self' 'unsafe-inline'; script-src 'self'; "
-       "connect-src 'self'; font-src 'self'; frame-src 'self' http://192.168.0.70:8096 http://192.168.0.66:8642 http://192.168.0.66:8643 http://192.168.0.66:8644 http://192.168.0.66:7011 http://192.168.0.66:8670 http://192.168.0.66:8710 http://192.168.0.66:8720 http://127.0.0.1:8720 http://localhost:8720 http://192.168.0.66:8730 http://127.0.0.1:8730 http://localhost:8730 http://192.168.0.66:8740 http://127.0.0.1:8740 http://localhost:8740 https://192.168.0.66:8741 http://100.127.118.96:8740 https://100.127.118.96:8741 http://192.168.0.79 http://192.168.0.79:8123 https://192.168.0.66:8661; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
+       "connect-src 'self'; font-src 'self'; frame-src 'self' http://192.168.0.70:8096 http://192.168.0.66:8642 http://192.168.0.66:8643 http://192.168.0.66:8644 http://192.168.0.66:7011 http://192.168.0.66:8670 http://192.168.0.66:8710 http://192.168.0.66:8720 http://127.0.0.1:8720 http://localhost:8720 http://192.168.0.66:8730 http://127.0.0.1:8730 http://localhost:8730 http://192.168.0.66:8740 http://127.0.0.1:8740 http://localhost:8740 https://192.168.0.66:8741 http://100.127.118.96:8740 https://100.127.118.96:8741 http://192.168.0.66:8750 http://127.0.0.1:8750 http://localhost:8750 http://100.127.118.96:8750 http://192.168.0.79 http://192.168.0.79:8123 https://192.168.0.66:8661; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
 
 
 class NoCacheStatic(StaticFiles):
@@ -126,6 +128,7 @@ async def lifespan(app: FastAPI):
     app.state.controls = _controls.ControlsState()        # the Controls page's known HA light/scene allow-list (app/controls.py)
     app.state.padd_lists = _padd.PaddListsState()         # the PADD page's known HA todo.* allow-list (app/padd.py)
     app.state.volume = _volume.Volume(goxlr=app.state.goxlr)    # the header's GoXLR volume buttons; mutes them once per boot
+    app.state.push = _push.PushService(health, mon, machine_watch)
     music_store.learn_secrets()
     google_calendar.learn_secrets()
     await health.start()
@@ -135,6 +138,7 @@ async def lifespan(app: FastAPI):
     await rotator.start()
     await app.state.goxlr.start()
     await app.state.volume.start()
+    await app.state.push.start()
     watcher = asyncio.create_task(_watch_units(app), name="unit-watcher")
 
     if auth.needs_bootstrap():
@@ -147,6 +151,7 @@ async def lifespan(app: FastAPI):
     finally:
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
+        await app.state.push.stop()
         await app.state.volume.stop()
         await app.state.goxlr.stop()
         await rotator.stop()

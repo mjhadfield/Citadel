@@ -178,7 +178,7 @@ def demo_controls() -> dict[str, Any]:
 
 def demo_routines(rt_mod: Any, at: datetime) -> dict[str, Any]:
     """Synthetic sample routines for the Routines page, anchored to the snapshot time (never touches Home Assistant)."""
-    def one(rid: str, name: str, on: bool, hhmm: str, days: list[str], skip: bool, last_days_ago: int | None) -> dict[str, Any]:
+    def one(rid: str, name: str, on: bool, hhmm: str, days: list[str], skip: bool, last_days_ago: int | None, steps: list[dict[str, Any]]) -> dict[str, Any]:
         nxt, skipped = rt_mod.next_runs(at, on, hhmm, days, skip)
         last = None
         if last_days_ago is not None:
@@ -191,14 +191,65 @@ def demo_routines(rt_mod: Any, at: datetime) -> dict[str, Any]:
             "last_run": last,
             "next_run": nxt.isoformat() if nxt else None,
             "skipped_run": skipped.isoformat() if skipped else None,
+            "steps": steps,
         }
     return {
         "configured": True, "available": True,
         "routines": [
-            one("morning_routine", "Morning routine", True, "07:45", ["mon", "tue", "wed", "thu", "fri"], False, 1),
-            one("evening_winddown", "Evening wind-down", True, "22:30", ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], True, 1),
-            one("weekend_wake", "Weekend wake", False, "09:15", ["sat", "sun"], False, 4),
+            one("morning_routine", "Morning routine", True, "07:45", ["mon", "tue", "wed", "thu", "fri"], False, 1, [
+                {"type": "echo_say", "entity_id": "notify.bedroom_announce", "message": "Good morning, please wake up."},
+                {"type": "light", "entity_id": "light.bedroom_main", "state": "on", "brightness": 75, "color_mode": "kelvin", "kelvin": 5500, "rgb": None, "transition": None},
+                {"type": "delay", "seconds": 4},
+                {"type": "alexa_info", "device_id": "demo_echo_bedroom", "info_skill": "fun_fact"},
+                {"type": "delay", "seconds": 12},
+                {"type": "alexa_command", "device_id": "demo_echo_bedroom", "text_command": "play DJ on Spotify"},
+            ]),
+            one("evening_winddown", "Evening wind-down", True, "22:30", ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], True, 1, [
+                {"type": "scene", "entity_id": "scene.living_room_relax", "transition": 3},
+                {"type": "light", "entity_id": "light.office", "state": "off", "brightness": None, "color_mode": "keep", "kelvin": None, "rgb": None, "transition": 2},
+            ]),
+            one("weekend_wake", "Weekend wake", False, "09:15", ["sat", "sun"], False, 4, [
+                {"type": "echo_say", "entity_id": "notify.bedroom_speak", "message": "Morning! Time for coffee."},
+                {"type": "light", "entity_id": "light.bedroom_main", "state": "on", "brightness": 60, "color_mode": "kelvin", "kelvin": 3500, "rgb": None, "transition": 5},
+            ]),
         ],
+    }
+
+
+def demo_routines_catalog(rt_mod: Any) -> dict[str, Any]:
+    """Synthetic Echo, light, scene, and skill catalog for the Routines editor in the online demo."""
+    ctrl = demo_controls()
+    lights: list[dict[str, Any]] = []
+    scenes: list[dict[str, Any]] = []
+    for r in ctrl["rooms"]:
+        lights.append({
+            "entity_id": r["entity_id"], "name": r["name"], "is_group": bool(r["is_group"]),
+            "room_name": r["name"], "min_kelvin": r["min_kelvin"], "max_kelvin": r["max_kelvin"], "supports": r["supports"],
+        })
+        for child in r.get("lights") or ():
+            lights.append({
+                "entity_id": child["entity_id"], "name": child["name"], "is_group": False,
+                "room_name": r["name"], "min_kelvin": child["min_kelvin"], "max_kelvin": child["max_kelvin"], "supports": child["supports"],
+            })
+        for sc in r.get("scenes") or ():
+            scenes.append({
+                "entity_id": sc["entity_id"], "name": f"{r['name']} — {sc['name']}",
+                "room_name": r["name"], "scene_name": sc["name"],
+            })
+    echos = [
+        {"device_id": "demo_echo_bedroom", "name": "Bedroom", "announce_entity": "notify.bedroom_announce", "speak_entity": "notify.bedroom_speak", "supports_commands": True},
+        {"device_id": "demo_echo_lounge", "name": "Lounge", "announce_entity": "notify.lounge_announce", "speak_entity": "notify.lounge_speak", "supports_commands": True},
+        {"device_id": "demo_echo_office", "name": "Office", "announce_entity": "notify.office_announce", "speak_entity": "notify.office_speak", "supports_commands": True},
+        {"device_id": "demo_echo_everywhere", "name": "Everywhere", "announce_entity": "notify.everywhere_announce", "speak_entity": None, "supports_commands": False},
+    ]
+    return {
+        "configured": True,
+        "available": True,
+        "can_manage": True,
+        "echos": echos,
+        "lights": lights,
+        "scenes": scenes,
+        "info_skills": [{"id": k, "label": v} for k, v in rt_mod.INFO_SKILL_LABELS.items()],
     }
 
 
@@ -283,6 +334,7 @@ def snapshot(scratch: Path) -> tuple[dict[str, Any], list[dict[str, Any]], list[
         # Routines & Controls pages: synthetic sample data (never contacts Home Assistant).
         snap_now = datetime.fromisoformat(out["/api/owner/state"]["now"])
         out["/api/owner/routines"] = demo_routines(rt_mod, snap_now)
+        out["/api/owner/routines/catalog"] = demo_routines_catalog(rt_mod)
         out["/api/owner/controls"] = demo_controls()
         # No Spotify call for the player: the demo just shows "Nothing playing".
         out["/api/owner/music/player"] = {"ready": True, "active": False, "playing": False}

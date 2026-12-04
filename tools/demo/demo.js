@@ -529,6 +529,15 @@
     // 409, not 403: Citadel's api.js reloads the page on a 403 (it means "this device was revoked").
     if (method !== 'GET') return reply(409, { detail: READ_ONLY });
     if (/\/api\/owner\/(machines|stats\/(machines|series|spikes|disks))$/.test(url.pathname)) return fleetReply(url);
+    if (/^\/api\/owner\/routines\/[^/]+$/.test(url.pathname) && url.pathname !== '/api/owner/routines/catalog') {
+      var rid = decodeURIComponent(url.pathname.split('/').pop());
+      return saved('routines').then(function (text) {
+        if (text === null) return reply(503, { detail: NOT_HERE });
+        var data = JSON.parse(text);
+        var found = (data.routines || []).find(function (r) { return r.id === rid; });
+        return found ? reply(200, found) : reply(404, { detail: 'No such routine' });
+      });
+    }
     var key = keyOf(url);
     if (key === 'monitoring') return monitoring();
     if (key === 'audio_level') return reply(200, { level: -60 });

@@ -61,6 +61,7 @@ class LinkIn(BaseModel):
     for_lab: bool = False               # same idea, for the HomeLab page (Home Assistant)
     for_sensors: bool = False           # same idea, for the Sensors page (Rust Fleet, :8730)
     for_vitals: bool = False            # same idea, for the Vitals page (Vitals, :8740)
+    for_mtg: bool = False               # same idea, for the MTG page (MTG Companion, :8750)
 
     @field_validator("url")
     @classmethod
@@ -235,6 +236,38 @@ class AlertSettingsIn(BaseModel):
     down: bool = True
     machines: bool = True
     top_artists: int = Field(50, ge=1, le=500)
+
+
+class PushRegisterIn(BaseModel):
+    """Enrolled Android app registering or refreshing its FCM device token."""
+    token: str = Field(min_length=20, max_length=512)
+    platform: Literal["android"] = "android"
+
+    @field_validator("token")
+    @classmethod
+    def _token(cls, v: str) -> str:
+        s = v.strip()
+        if len(s) < 20 or any(ord(c) < 32 or c.isspace() for c in s):
+            raise ValueError("Invalid push token.")
+        return s
+
+
+class PushSettingsIn(BaseModel):
+    """Settings → Widgets → Android push notifications."""
+    enabled: bool = True
+    onsale: bool = True
+    radar_new: bool = True
+    gig_day: bool = False
+    bins: bool = False
+    f1: bool = False
+    releases: bool = False
+    vinyl: bool = False
+    down: bool = False
+    machines: bool = False
+    onsale_lead_min: int = Field(15, ge=5, le=120)
+    morning_hour: int = Field(8, ge=0, le=23)
+    quiet_start: int = Field(23, ge=0, le=23)
+    quiet_end: int = Field(8, ge=0, le=23)
 
 
 class NavPageIn(BaseModel):

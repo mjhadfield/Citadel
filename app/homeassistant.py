@@ -8,11 +8,14 @@ reminder has been dismissed.
 """
 from __future__ import annotations
 
+import json
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
+import websockets
 
 from . import __version__, config, db
 from .maintenance import Job
@@ -25,6 +28,7 @@ log = logging.getLogger("hub.homeassistant")
 SPOKEN = {"domestic": "the domestic bin", "blue": "the blue recycling bin", "brown": "the brown recycling bin",
           "food": "the food and garden bin"}
 TRANSPORT: httpx.AsyncBaseTransport | None = None     # tests swap in a fake; nothing in a test reaches Probe-1
+WS_HANDLER: Callable[[list[dict[str, Any]]], Awaitable[list[Any]]] | None = None
 
 
 def _now() -> datetime:
@@ -42,7 +46,19 @@ class Unavailable(Exception):
     """Home Assistant couldn't be asked: no token, refused token, or not reachable. The message is for Mike to read."""
 
 
-async def request(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+class AdminRequired(Unavailable):
+    """Home Assistant accepted the token, but refused an admin-only operation."""
+
+
+class WsError(Unavailable):
+    """Home Assistant rejected a WebSocket command."""
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+async def request(method: str, path: str, body: dict[str, Any] | None = None, *, allow_404: bool = False) -> Any:
     """One call to Home Assistant's REST API with the Citadel token. Never retries (a refused token is logged by Home
     Assistant as a failed login, so a loop would look like an attack)."""
     tok = token()
@@ -54,11 +70,57 @@ async def request(method: str, path: str, body: dict[str, Any] | None = None) ->
             resp = await client.request(method, f"{config.HA_URL}{path}", headers=headers, json=body)
     except httpx.HTTPError as e:
         raise Unavailable("Home Assistant isn't answering (Probe-1)") from e
+    if allow_404 and resp.status_code == 404:
+        return None
     if resp.status_code in (401, 403):
         raise Unavailable("Home Assistant refused Citadel's token (make a new one with set-token.sh)")
     if resp.status_code >= 400:
         raise Unavailable(f"Home Assistant said {resp.status_code} {resp.reason_phrase}")
     return resp.json() if resp.content else None
+
+
+async def ws_commands(commands: list[dict[str, Any]]) -> list[Any]:
+    """Run a sequence of Home Assistant WebSocket API commands on one authenticated connection."""
+    if WS_HANDLER is not None:
+        return await WS_HANDLER(commands)
+    tok = token()
+    if not tok:
+        raise Unavailable("No Home Assistant token on this PC (HomeLab home-assistant/set-token.sh)")
+    if config.HA_URL.startswith("https://"):
+        ws_url = "wss://" + config.HA_URL[len("https://"):] + "/api/websocket"
+    elif config.HA_URL.startswith("http://"):
+        ws_url = "ws://" + config.HA_URL[len("http://"):] + "/api/websocket"
+    else:
+        raise Unavailable("Home Assistant URL is not valid")
+    try:
+        async with websockets.connect(ws_url, open_timeout=10, close_timeout=5, max_size=8 * 1024 * 1024) as ws:
+            hello = json.loads(await ws.recv())
+            if hello.get("type") != "auth_required":
+                raise Unavailable("Home Assistant WebSocket sent an unexpected greeting")
+            await ws.send(json.dumps({"type": "auth", "access_token": tok}))
+            auth_msg = json.loads(await ws.recv())
+            if auth_msg.get("type") != "auth_ok":
+                raise Unavailable("Home Assistant refused Citadel's token (make a new one with set-token.sh)")
+            results: list[Any] = []
+            for idx, cmd in enumerate(commands, 1):
+                await ws.send(json.dumps({**cmd, "id": idx}))
+                while True:
+                    msg = json.loads(await ws.recv())
+                    if msg.get("id") != idx:
+                        continue
+                    if not msg.get("success"):
+                        err = msg.get("error") or {}
+                        code = err.get("code")
+                        if code == "unauthorized":
+                            raise AdminRequired("Citadel's Home Assistant user needs admin rights to create or edit routines")
+                        raise WsError(err.get("message") or "Home Assistant rejected the request", code=code)
+                    results.append(msg.get("result"))
+                    break
+            return results
+    except Unavailable:
+        raise
+    except (websockets.WebSocketException, OSError, TimeoutError, ValueError) as e:
+        raise Unavailable("Home Assistant isn't answering (Probe-1)") from e
 
 
 async def service(domain: str, action: str, data: dict[str, Any]) -> None:

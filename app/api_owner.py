@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, alerts, appearance, auth, config, db, navigation, notify, procs, profiles, schemas, state, wol
+from . import __version__, alerts, appearance, auth, config, db, navigation, notify, procs, profiles, push, schemas, state, wol
 from .bus import bus
 from .health import Health
 from .widgets import discover
@@ -97,6 +97,44 @@ async def put_alert_settings(body: schemas.AlertSettingsIn):
     db.put_settings("alerts", body.model_dump())
     notify.config()
     return alerts.settings()
+
+
+# ---- Android push notifications ------------------------------------------------------------------
+
+@router.post("/push/register")
+async def register_push_token(body: schemas.PushRegisterIn, request: Request):
+    dev = auth.current_device(request)
+    push.register_token(dev["id"], body.token, body.platform)
+    return {"ok": True}
+
+
+@router.delete("/push/register")
+async def unregister_push_token(request: Request):
+    dev = auth.current_device(request)
+    push.unregister_token(dev["id"])
+    return {"ok": True}
+
+
+@router.get("/push/settings")
+async def get_push_settings():
+    return push.public_status()
+
+
+@router.put("/push/settings")
+async def put_push_settings(body: schemas.PushSettingsIn):
+    db.put_settings("push", body.model_dump())
+    notify.config()
+    return push.public_status()
+
+
+@router.post("/push/test")
+async def test_push_notification(request: Request):
+    try:
+        return await request.app.state.push.send_test()
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)) from None
 
 
 @router.get("/navigation")
@@ -244,6 +282,81 @@ async def get_routines():
         return {"configured": True, "available": False, "error": str(e), "routines": []}
 
 
+@router.get("/routines/catalog")
+async def get_routines_catalog():
+    """Home Assistant Echos, lights, scenes, info skills, and admin status for the routine editor."""
+    from . import routines
+    from .homeassistant import Unavailable
+    try:
+        return await routines.catalog()
+    except Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.get("/routines/{rid}")
+async def get_routine_detail(rid: str):
+    """One routine's metadata and parsed script steps for editing."""
+    from . import routines
+    from .homeassistant import Unavailable
+    try:
+        return await routines.detail(rid)
+    except LookupError as e:
+        raise HTTPException(404, str(e).capitalize()) from None
+    except Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.post("/routines")
+async def create_routine(request: Request):
+    """Create a new routine (helpers, script, and automation) in Home Assistant."""
+    from pydantic import ValidationError
+    from . import routines
+    from .homeassistant import Unavailable
+    try:
+        payload = routines.RoutinePayload.model_validate(await request.json())
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(422, f"Invalid routine: {e}") from None
+    try:
+        return await routines.create(payload)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    except routines.ConflictError as e:
+        raise HTTPException(409, str(e)) from None
+    except Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.put("/routines/{rid}")
+async def update_routine(rid: str, request: Request):
+    """Update an existing routine's name, schedule, and steps in Home Assistant."""
+    from pydantic import ValidationError
+    from . import routines
+    from .homeassistant import Unavailable
+    try:
+        payload = routines.RoutinePayload.model_validate(await request.json())
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(422, f"Invalid routine: {e}") from None
+    try:
+        return await routines.update(rid, payload)
+    except LookupError as e:
+        raise HTTPException(404, str(e).capitalize()) from None
+    except Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.delete("/routines/{rid}")
+async def delete_routine(rid: str):
+    """Delete a routine's automation, script, and helpers from Home Assistant."""
+    from . import routines
+    from .homeassistant import Unavailable
+    try:
+        return await routines.delete(rid)
+    except LookupError as e:
+        raise HTTPException(404, str(e).capitalize()) from None
+    except Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
 @router.post("/routines/{rid}")
 async def post_routine(rid: str, request: Request):
     """One change to one routine ({"on": …} | {"time": "HH:MM"} | {"days": [...]} | {"skip": …} | {"run": true})."""
@@ -385,7 +498,8 @@ def _link_cfg(r: sqlite3.Row) -> dict[str, Any]:
             "for_ai": bool(r["for_ai"]), "for_house": bool(r["for_house"]),
             "for_casino": bool(r["for_casino"]), "for_labels": bool(r["for_labels"]),
             "for_holodeck": bool(r["for_holodeck"]), "for_lab": bool(r["for_lab"]),
-            "for_sensors": bool(r["for_sensors"]), "for_vitals": bool(r["for_vitals"])}
+            "for_sensors": bool(r["for_sensors"]), "for_vitals": bool(r["for_vitals"]),
+            "for_mtg": bool(r["for_mtg"])}
 
 
 def _project_cfg(r: sqlite3.Row) -> dict[str, Any]:
@@ -414,7 +528,7 @@ async def get_config(request: Request):
         "profiles": profs,
         "home_cards": [{"id": i, "label": l} for i, l in profiles.HOME_CARDS],
         "profile_templates": profiles.TEMPLATE_META,
-        "screens": state.tv_settings(), "tv_panels": list(schemas.TV_PANELS), "alerts": alerts.settings(),
+        "screens": state.tv_settings(), "tv_panels": list(schemas.TV_PANELS), "alerts": alerts.settings(), "push": push.public_status(),
         "navigation": navigation.for_settings(me, [p["id"] for p in profs]),
         "icons": schemas.ICONS, "streams": {k: v["title"] for k, v in STREAMS.items()}, "colours": ["violet", "silver", "indigo"],
         "appearance": {"styles": appearance.styles(), "migrated_presets": appearance.migrated_presets(),
@@ -575,6 +689,15 @@ def _apply_for_vitals(con: sqlite3.Connection, link_id: Any, for_vitals: bool) -
     con.execute("UPDATE links SET for_vitals = 1 WHERE id = ?", (link_id,))
 
 
+def _apply_for_mtg(con: sqlite3.Connection, link_id: Any, for_mtg: bool) -> None:
+    """Same idea as _apply_for_labels, for the MTG page's iframe (MTG Companion, :8750)."""
+    if not for_mtg:
+        con.execute("UPDATE links SET for_mtg = 0 WHERE id = ?", (link_id,))
+        return
+    con.execute("UPDATE links SET for_mtg = 0 WHERE id != ?", (link_id,))
+    con.execute("UPDATE links SET for_mtg = 1 WHERE id = ?", (link_id,))
+
+
 def _apply_page(con: sqlite3.Connection, slug: str, column: str, on: bool | None) -> None:
     """A project as the Companion (for_music) or SQL DB (for_sql) page's source. One source per page across links
     and projects together, so choosing a project here takes the job from whichever link or project had it."""
@@ -606,6 +729,7 @@ async def create_link(body: schemas.LinkIn, request: Request):
         _apply_for_lab(con, cur.lastrowid, body.for_lab)
         _apply_for_sensors(con, cur.lastrowid, body.for_sensors)
         _apply_for_vitals(con, cur.lastrowid, body.for_vitals)
+        _apply_for_mtg(con, cur.lastrowid, body.for_mtg)
     notify.config()
     asyncio.create_task(request.app.state.health.sweep_now())
     return {"id": cur.lastrowid}
@@ -636,6 +760,7 @@ async def update_link(link_id: int, body: schemas.LinkIn, request: Request):
             _apply_for_lab(con, link_id, body.for_lab)
             _apply_for_sensors(con, link_id, body.for_sensors)
             _apply_for_vitals(con, link_id, body.for_vitals)
+            _apply_for_mtg(con, link_id, body.for_mtg)
     if not n:
         raise HTTPException(404, "no such link")
     notify.config()
