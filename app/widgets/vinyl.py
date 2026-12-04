@@ -2,20 +2,25 @@
 
 Why shops rather than MusicBrainz/Discogs: those are catalogues of pressings that already exist, so they can't tell you
 about a record you can still pre-order. Labels list a pressing the moment it goes on pre-order, and many stores run on
-Shopify, which publishes its catalogue (including a pre-order collection) as public JSON. One small request per store
-lists everything on pre-order there; we keep the vinyl that is by an artist you follow.
+Shopify, which publishes its latest collection additions as a public Atom feed (`/collections/<handle>.atom`). Since
+late Oct 2026 Shopify's Cloudflare edge aggressively 429-throttles `/products.json`, while `.atom` stays open to polite
+readers and carries titles, variants, prices, currencies, artwork, tags and descriptions in one request per store.
 
-Titles, artists and prices come straight from the store. Release dates are only known where a store exposes one
-(Earache, Deathwish, Juno and Crash Records do); otherwise we show when the pre-order was listed.
+Shopify caps `.atom` feeds at the 25 newest entries, so matched items stay on a rolling window rather than wiping
+older pre-orders on every sync: `prune_expired()` clears items released over two weeks ago or undated items unseen
+for 90 days (pinned and purchased records stay forever). Titles, artists and prices come straight from the store;
+release dates are only known where a store exposes one (Earache, Deathwish, Juno and Crash Records do), otherwise we
+show when the pre-order was listed.
 
 Juno is not Shopify: it is read from its public pre-order listing pages (metal, rock, punk…), politely — paced by the
 Crawl-delay in its robots.txt, only pages robots.txt allows, and at most once a day. Since late Oct 2026 Juno puts a
 Cloudflare browser challenge in front of every page, so it gets no requests at all until COOL_OFF ends, then one
 robots.txt a week (quietly, after the first report) until it lets us in again.
 
-Every store type honours robots.txt (a refused robots.txt = leave the site alone), Shopify pages are 10 s apart, and a
-store that answers 403/429 rests for 1, 2, 4… days (at most a week, never less than its Retry-After) — the rest is
-kept in widget_settings `_vinyl_rest`, so neither a failed pass, the scheduler's retry nor "Recheck" asks it again early.
+Every store type honours robots.txt (cached for 7 days; a refused robots.txt = leave the site alone), any fresh
+robots.txt read waits at least 10 s before touching the store, Shopify stores are spaced 30 s apart on a 12-hour cycle
+(Wix and Juno run at most once every 24 h), and a store that answers 403/429 rests for 1, 2, 4… days (at most a week,
+never less than its Retry-After) in widget_settings `_vinyl_rest`.
 
 Wix stores (Nesi Media) have no catalogue feed, so the whole shop is watched instead of a pre-order list: the product
 sitemap (one request) names every product page; only pages whose address starts with an artist you follow are read,
@@ -29,6 +34,7 @@ import json
 import logging
 import re
 import time
+import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -228,12 +234,14 @@ def _plausible(y: int, m: int, d: int, today: date) -> str | None:
 FULL_MONTHS = {m: i for i, m in enumerate(
     ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"], 1)}
 BODY_DATE_RE = re.compile(r"Releas(?:e\s*Date|ed)\b[:\s]*(?:[A-Za-z]+\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\s+(\d{4})", re.I)
+BODY_DATE_MDY_RE = re.compile(r"Releas(?:e\s*Date|ed)\b[:\s]*(?:[A-Za-z]+,?\s+)?([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})", re.I)
 TAG_TEXT = re.compile(r"<[^>]+>")
 
 
 def release_date(p: dict[str, Any], today: date) -> str | None:
-    """Only where a store exposes one: Earache puts it in the product type (2026-11-13B), Deathwish in a meta-MM-DD-YY tag,
-    Juno states it on the listing, Crash Records writes it in the product description ("Release Date Friday 4th December 2026")."""
+    """Only where a store exposes one: Earache puts it in the product type (2026-11-13B) or description
+    ("Release Date: December 4, 2026"), Deathwish in a meta-MM-DD-YY tag, Juno on the listing, and Crash Records in
+    the product description ("Release Date Friday 4th December 2026")."""
     if p.get("_date"):
         return p["_date"]
     if m := re.match(r"^(20\d\d)-(\d\d)-(\d\d)[A-Za-z]?$", (p.get("product_type") or "").strip()):
@@ -242,9 +250,13 @@ def release_date(p: dict[str, Any], today: date) -> str | None:
     for t in (tags if isinstance(tags, list) else str(tags).split(",")):
         if m := re.match(r"^meta-(\d\d)-(\d\d)-(\d\d)$", t.strip(), re.I):
             return _plausible(2000 + int(m.group(3)), int(m.group(1)), int(m.group(2)), today)
-    if m := BODY_DATE_RE.search(TAG_TEXT.sub(" ", p.get("body_html") or "")):
+    body_text = TAG_TEXT.sub(" ", p.get("body_html") or "")
+    if m := BODY_DATE_RE.search(body_text):
         if (month := FULL_MONTHS.get(m.group(2).lower())):
             return _plausible(int(m.group(3)), month, int(m.group(1)), today)
+    if m := BODY_DATE_MDY_RE.search(body_text):
+        if (month := FULL_MONTHS.get(m.group(1).lower())):
+            return _plausible(int(m.group(3)), month, int(m.group(2)), today)
     return None
 
 
@@ -419,7 +431,7 @@ def parse_juno_page(html: str, section: str, page: int = 1) -> tuple[list[dict[s
 async def fetch_juno(client: httpx.AsyncClient, shop: dict[str, Any], *, max_pages: int = JUNO_MAX_PAGES, sleep=None) -> list[dict[str, Any]]:
     """Walk Juno's pre-order listing for each chosen section. Obeys robots.txt: only pages it allows, spaced by its Crawl-delay."""
     base = shop["url"].rstrip("/")
-    robots = await read_robots(client, base)
+    robots, _ = await read_robots(client, base)
     delay = max(float(robots.crawl_delay(USER_AGENT) or 0), 2.0)
     seen: dict[str, dict[str, Any]] = {}
     first = True
@@ -521,7 +533,7 @@ def parse_wix_product(page: str, url: str, lastmod: str = "") -> dict[str, Any] 
 async def fetch_wix(client: httpx.AsyncClient, shop: dict[str, Any], followed: dict[str, str], *, max_pages: int = WIX_MAX_PAGES, sleep=None) -> list[dict[str, Any]]:
     """Read the product sitemap, then (slowly, as robots.txt allows) the product pages of followed artists."""
     base = shop["url"].rstrip("/")
-    robots = await read_robots(client, base)
+    robots, _ = await read_robots(client, base)
     delay = max(float(robots.crawl_delay(USER_AGENT) or 0), 2.0)
     sitemap_url = f"{base}/store-products-sitemap.xml"
     if not robots.can_fetch(USER_AGENT, sitemap_url):
@@ -550,13 +562,20 @@ async def fetch_wix(client: httpx.AsyncClient, shop: dict[str, Any], followed: d
 
 # ---- politeness shared by every store type --------------------------------------------------------------------------
 
-# From 26 Oct 2026 the Shopify stores began answering 429 to a second page asked for 0.7 s after the first (and for a
-# while to every page), and Juno put a Cloudflare browser challenge in front of everything, robots.txt included. So:
-# pages of one store are 10 s apart, stores 3 s apart (the Shopify ones share one platform), a store that refuses us
-# rests for days before it's asked again, and a robots.txt that refuses us means "don't read this site" rather than
-# the 4xx "no rules, read anything" reading.
-SHOPIFY_PAGE_GAP = 10.0
+# From 26 Oct 2026 Shopify's Cloudflare edge began 429-throttling `/products.json` outright (`local_rate_limited`), and
+# Juno put a Cloudflare browser challenge in front of everything, robots.txt included. Shopify also sets
+# `_shopify_essential` on `/robots.txt` and 429-rejects non-browser clients that echo it back on subsequent requests,
+# so we read `/collections/<handle>.atom` statelessly (`client.cookies.clear()`), cache `robots.txt` for a week (with
+# a 10 s pause after any fresh read), space Shopify stores 15 s apart across a 12-hour schedule, and rest any store
+# that refuses us.
+SHOPIFY_STORE_GAP = 15.0
 STORE_GAP = 3.0
+WIX_EVERY_HOURS = 24
+ROBOTS_KEY = "_vinyl_robots"    # widget_settings row caching robots.txt for 7 days
+ROBOTS_TTL = 7 * 86400
+ROBOTS_GAP = 10.0               # polite pause after a fresh robots.txt read before fetching the store feed
+EXPIRED_RELEASE_DAYS = 14
+EXPIRED_UNDATED_DAYS = 90
 REST_DAYS_MAX = 7               # a store still refusing is asked at most once a week
 REFUSED = (403, 429)
 REST_KEY = "_vinyl_rest"        # widget_settings row holding which stores are resting
@@ -569,16 +588,43 @@ class Blocked(RuntimeError):
     """The site turns automated readers away (robots.txt refused, or a browser challenge): leave it alone."""
 
 
-async def read_robots(client: httpx.AsyncClient, base: str) -> RobotFileParser:
-    """robots.txt for `base`. 404 = no rules; a refusal or challenge = Blocked; an outage raises (try again tomorrow)."""
+def _http_diag(resp: httpx.Response | None) -> str:
+    """Compact HTTP diagnostics (status, edge headers, short plain-text body) for 403/429 troubleshooting."""
+    if resp is None:
+        return ""
+    parts = [f"status={resp.status_code}"]
+    for h in ("server", "retry-after", "cf-mitigated", "cf-ray"):
+        if val := resp.headers.get(h):
+            parts.append(f"{h}={val}")
+    ctype = resp.headers.get("content-type", "")
+    if "text/plain" in ctype.lower():
+        body = re.sub(r"\s+", " ", (resp.text or "").strip())[:120]
+        if body:
+            parts.append(f"body={body!r}")
+    return " ".join(parts)
+
+
+async def read_robots(client: httpx.AsyncClient, base: str, *, use_cache: bool = True) -> tuple[RobotFileParser, bool]:
+    """(robots, freshly_fetched) for `base`. Cached 7 days; 404 = no rules; refusal/challenge = Blocked; 5xx raises."""
+    cache = db.get_settings(ROBOTS_KEY) if use_cache else {}
+    if use_cache and isinstance(entry := cache.get(base), dict) and time.time() - entry.get("at", 0) < ROBOTS_TTL:
+        robots = RobotFileParser()
+        robots.parse((entry.get("text") or "").splitlines())
+        return robots, False
     resp = await client.get(f"{base}/robots.txt")
+    client.cookies.clear()
     if resp.status_code in (401, *REFUSED) or resp.headers.get("cf-mitigated"):
+        log.warning("%s robots.txt refused (%s)", base, _http_diag(resp))
         raise Blocked(f"{base} turns automated readers away (robots.txt answered {resp.status_code}" + (", a browser challenge)" if resp.headers.get("cf-mitigated") else ")"))
     if resp.status_code >= 500:
         resp.raise_for_status()
+    text = resp.text[:65536] if resp.status_code == 200 else ""
     robots = RobotFileParser()
-    robots.parse(resp.text.splitlines() if resp.status_code == 200 else [])
-    return robots
+    robots.parse(text.splitlines() if text else [])
+    if use_cache:
+        cache[base] = {"at": int(time.time()), "text": text}
+        db.put_settings(ROBOTS_KEY, cache)
+    return robots, True
 
 
 def retry_after(resp: httpx.Response | None) -> int:
@@ -599,60 +645,103 @@ def reason(exc: Exception) -> str:
     return type(exc).__name__
 
 
-# ---- Shopify (products.json) ----------------------------------------------------------------------------------------
+# ---- Shopify (collection Atom feed) ----------------------------------------------------------------------------------
 
-_currency_cache: dict[str, str] = {}
-
-
-class Partial(Exception):
-    """Some pages were read, then the store refused the next one: use what came, but don't treat it as the full list."""
-    def __init__(self, products: list[dict[str, Any]], exc: httpx.HTTPStatusError) -> None:
-        super().__init__(str(exc))
-        self.products, self.exc = products, exc
+ATOM_NS = {"a": "http://www.w3.org/2005/Atom", "s": "http://jadedpixel.com/-/spec/shopify"}
+ATOM_LIMIT = 25                 # Shopify caps collection .atom feeds at the 25 newest entries
+IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc=["\']([^"\']+)["\']', re.I)
 
 
-async def fetch_products(client: httpx.AsyncClient, shop: dict[str, Any], max_pages: int) -> list[dict[str, Any]]:
-    """Up to `max_pages` pages of 250, paced, only where robots.txt allows. Never retries a refusal within a pass."""
+def shopify_atom_path(shop: dict[str, Any]) -> str:
+    coll = (shop.get("collection") or "").strip()
+    return f"/collections/{coll or 'all'}.atom"
+
+
+def parse_shopify_atom(xml_text: str, shop: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    """Shopify collection Atom feed -> (products in the shape build_items expects, currency)."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        raise ValueError(f"Invalid Atom feed from {shop.get('name', 'store')}: {exc}") from exc
+    products, currency = [], ""
+    for entry in root.findall("a:entry", ATOM_NS):
+        title = re.sub(r"\s+", " ", entry.findtext("a:title", "", ATOM_NS) or "").strip()
+        link = ""
+        for el in entry.findall("a:link", ATOM_NS):
+            if el.attrib.get("rel", "alternate") == "alternate" and el.attrib.get("href"):
+                link = el.attrib["href"].strip()
+                break
+        if not link and (first_link := entry.find("a:link", ATOM_NS)) is not None:
+            link = (first_link.attrib.get("href") or "").strip()
+        handle = urlparse(link).path.rstrip("/").rsplit("/", 1)[-1] if link else ""
+        published = (entry.findtext("a:published", "", ATOM_NS) or entry.findtext("a:updated", "", ATOM_NS) or "").strip()
+        ptype = (entry.findtext("s:type", "", ATOM_NS) or "").strip()
+        vendor = (entry.findtext("s:vendor", "", ATOM_NS) or "").strip()
+        tags = [t.text.strip() for t in entry.findall("s:tag", ATOM_NS) if t.text and t.text.strip()]
+        summary = entry.findtext("a:summary", "", ATOM_NS) or ""
+        img_m = IMG_SRC_RE.search(summary)
+        images = [{"src": html.unescape(img_m.group(1))}] if img_m else []
+        variants = []
+        for v in entry.findall("s:variant", ATOM_NS):
+            vtitle = re.sub(r"\s+", " ", v.findtext("a:title", "", ATOM_NS) or "").strip() or "Default Title"
+            price_el = v.find("s:price", ATOM_NS)
+            vprice = (price_el.text or "").strip() if price_el is not None else ""
+            if not currency and price_el is not None:
+                currency = (price_el.attrib.get("currency") or "").strip()
+            variants.append({"title": vtitle, "price": vprice, "available": True})
+        prod: dict[str, Any] = {
+            "id": (entry.findtext("a:id", "", ATOM_NS) or link or title).strip(),
+            "title": title,
+            "handle": handle,
+            "product_type": ptype,
+            "vendor": vendor,
+            "tags": tags,
+            "published_at": published,
+            "body_html": summary,
+            "variants": variants,
+            "images": images,
+        }
+        if link:
+            prod["_url"] = link
+        products.append(prod)
+    return products, currency
+
+
+async def fetch_shopify_atom(client: httpx.AsyncClient, shop: dict[str, Any], *, sleep=None, use_robots_cache: bool = True) -> tuple[list[dict[str, Any]], str, bool]:
+    """Read a Shopify store's collection Atom feed statelessly, respecting cached robots.txt. Returns (products, currency, complete)."""
     base = shop["url"].rstrip("/")
-    path = f"/collections/{shop['collection']}/products.json" if shop.get("collection") else "/products.json"
-    robots = await read_robots(client, base)
+    path = shopify_atom_path(shop)
+    robots, fetched_robots = await read_robots(client, base, use_cache=use_robots_cache)
     if not robots.can_fetch(USER_AGENT, base + path):
         raise Blocked(f"robots.txt doesn't allow {base + path}")
-    gap = max(float(robots.crawl_delay(USER_AGENT) or 0), SHOPIFY_PAGE_GAP)
-    out: list[dict[str, Any]] = []
-    for page in range(1, max_pages + 1):
-        if page > 1:
-            await asyncio.sleep(gap)
-        resp = await client.get(base + path, params={"limit": 250, "page": page})
-        try:
-            resp.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            if out and resp.status_code in REFUSED:
-                raise Partial(out, exc) from exc
-            raise
-        batch = resp.json().get("products", [])
-        out += batch
-        if len(batch) < 250:
-            break
-    return out
+    if fetched_robots:
+        delay = max(float(robots.crawl_delay(USER_AGENT) or 0), ROBOTS_GAP)
+        await (sleep or asyncio.sleep)(delay)
+    client.cookies.clear()
+    resp = await client.get(base + path)
+    resp.raise_for_status()
+    products, currency = parse_shopify_atom(resp.text, shop)
+    return products, currency, len(products) < ATOM_LIMIT
 
 
-async def currency_of(client: httpx.AsyncClient, shop: dict[str, Any]) -> str:
-    base = shop["url"].rstrip("/")
-    if base not in _currency_cache:
-        await asyncio.sleep(STORE_GAP)                 # once per store per process: a pause like any other request
-        try:
-            resp = await client.get(base + "/meta.json")
-            _currency_cache[base] = (resp.json().get("currency") or "") if resp.status_code == 200 else ""
-        except (httpx.HTTPError, ValueError):
-            _currency_cache[base] = ""
-    return _currency_cache[base]
+def prune_expired(source: str, today: date, *, released_days: int = EXPIRED_RELEASE_DAYS, undated_days: int = EXPIRED_UNDATED_DAYS) -> int:
+    """Drop rolling-feed items that are over (released more than `released_days` ago, or undated and unseen for
+    `undated_days` days), while keeping pinned and purchased items forever."""
+    rel_cutoff = (today - timedelta(days=released_days)).isoformat()
+    seen_cutoff = int(time.time()) - undated_days * 86400
+    with db.db() as con:
+        return con.execute(
+            "DELETE FROM feed_items WHERE kind = 'vinyl' AND source = ? AND status NOT IN ('pinned', 'purchased') "
+            "AND ((date IS NOT NULL AND date != '' AND length(date) = 10 AND date < ?) "
+            "OR ((date IS NULL OR date = '') AND last_seen < ?))",
+            (source, rel_cutoff, seen_cutoff),
+        ).rowcount
 
 
 async def check_shop(url: str, collection: str, kind: str = "shopify") -> dict[str, Any]:
     """For Settings → 'Check this store': is it a store we can read, and what does its pre-order list look like?"""
     shop = {"url": url, "collection": collection or "", "id": "check", "name": "check", "kind": kind}
-    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=25, follow_redirects=True) as client:
+    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=60, follow_redirects=True) as client:
         if kind == "wix":                                             # the sitemap alone says how much would be read
             try:
                 r = await client.get(f"{url.rstrip('/')}/store-products-sitemap.xml")
@@ -676,16 +765,15 @@ async def check_shop(url: str, collection: str, kind: str = "shopify") -> dict[s
             return {"ok": True, "products": len(products), "vinyl_preorders": len(vinyl), "currency": "GBP", "sample": [p["title"][:70] for p in vinyl[:4]],
                     "note": f"{last} pages in “{section}” (about {last * 5 // 60 + 1} min at the pace Juno asks for); each section is read slowly, and only once a day."}
         try:
-            products = await fetch_products(client, shop, 1)
+            products, currency, _ = await fetch_shopify_atom(client, shop, use_robots_cache=True)
         except Blocked:
             return {"ok": False, "error": "That store turns automated readers away (its robots.txt says no), so the radar won't read it."}
         except (httpx.HTTPError, ValueError) as exc:
             return {"ok": False, "error": f"Couldn't read a Shopify catalogue there ({type(exc).__name__}). Check the address" + (" and collection name." if collection else ".")}
-        currency = await currency_of(client, shop)
     vinyl = [p for p in products if is_vinyl(p) and (collection or has_preorder_flag(p))]
     return {"ok": True, "products": len(products), "vinyl_preorders": len(vinyl), "currency": currency,
             "sample": [p["title"][:70] for p in vinyl[:4]],
-            "note": "" if collection else "No collection given: only products flagged as pre-order in the first 250 will be found — a pre-order collection (e.g. “pre-orders”) is better."}
+            "note": "" if collection else "No collection given: only products flagged as pre-order in the latest 25 will be found — a pre-order collection (e.g. “pre-orders”) is better."}
 
 
 COVER_MAX_BYTES = 8_000_000
@@ -717,10 +805,10 @@ async def fetch_manual_cover(url: str) -> str:
 class VinylWidget(Widget):
     id = "vinyl"
     title = "Vinyl radar"
-    interval = 24 * 3600
-    daily_at = "04:30"
+    interval = 12 * 3600
+    daily_at = None
     min_interval = 6 * 3600
-    timeout = 1800                     # a Juno pass is ~100 polite page requests; the Shopify stores commit long before it ends
+    timeout = 1800                     # Juno/Wix + spaced Shopify checks can take a few minutes
     defaults = {"shops": DEFAULT_SHOPS, "max_pages": 5}
 
     def merge_settings(self, old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
@@ -770,54 +858,63 @@ class VinylWidget(Widget):
 
         def refused(shop: dict[str, Any], exc: Exception) -> None:
             """Rest a store that turned us away: 1, 2, 4… days (a block: a week), and never less than its Retry-After."""
+            via = "atom" if (shop.get("kind") or "shopify") == "shopify" else shop.get("kind")
             n = int((rest.get(shop["id"]) or {}).get("n", 0)) + 1
             days = REST_DAYS_MAX if isinstance(exc, Blocked) else min(2 ** (n - 1), REST_DAYS_MAX)
-            wait = max(days * 86400 - 2 * 3600, retry_after(getattr(exc, "response", None)))   # 2 h slack so the daily 04:30 slot still lands on the right day
-            rest[shop["id"]] = {"n": n, "until": int(now + wait), "blocked": isinstance(exc, Blocked)}
+            wait = max(days * 86400 - 2 * 3600, retry_after(getattr(exc, "response", None)))   # 2 h slack so the daily slot still lands on the right day
+            rest[shop["id"]] = {"n": n, "until": int(now + wait), "blocked": isinstance(exc, Blocked), "via": via}
 
-        async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as client:
-            first = True
+        async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=60, follow_redirects=True) as client:
+            first, had_shopify = True, False
             for shop in [s for s in settings["shops"] if s.get("enabled")]:
+                kind = shop.get("kind") or "shopify"
+                if kind == "shopify" and (r_entry := rest.get(shop["id"])) and r_entry.get("via") != "atom":
+                    rest.pop(shop["id"], None)                    # stale /products.json rest entry: let the Atom reader start fresh
                 if (rest.get(shop["id"]) or {}).get("until", 0) > now or today < COOL_OFF.get(shop["id"], date.min):
                     resting.append(shop["name"])                  # asked us to go away recently: not even a "Recheck" asks again yet
                     continue
-                if not first:
+                if kind == "juno":
+                    seen = crawled.get(shop["id"]) or {}
+                    if seen.get("sig") == shop["collection"] and now - seen.get("at", 0) < JUNO_EVERY_HOURS * 3600:
+                        ok += 1                                   # read recently: keep what we have, don't crawl again yet
+                        continue
+                elif kind == "wix":
+                    seen = crawled.get(shop["id"]) or {}
+                    if not settings.get("_forced") and now - seen.get("at", 0) < WIX_EVERY_HOURS * 3600:
+                        ok += 1                                   # read within the last 24 h: keep what we have
+                        continue
+                if kind == "shopify" and had_shopify:
+                    await asyncio.sleep(SHOPIFY_STORE_GAP)
+                elif not first:
                     await asyncio.sleep(STORE_GAP)
                 first = False
+                if kind == "shopify":
+                    had_shopify = True
                 complete = True
                 was_blocked = bool((rest.get(shop["id"]) or {}).get("blocked"))
                 try:
-                    if shop.get("kind") == "juno":
-                        seen = crawled.get(shop["id"]) or {}
-                        if seen.get("sig") == shop["collection"] and time.time() - seen.get("at", 0) < JUNO_EVERY_HOURS * 3600:
-                            ok += 1                                       # read recently: keep what we have, don't crawl again yet
-                            continue
+                    if kind == "juno":
                         products = await fetch_juno(client, shop)
                         currency = "GBP"
-                    elif shop.get("kind") == "wix":
+                    elif kind == "wix":
                         products = await fetch_wix(client, shop, followed)
                         currency = next((p["_currency"] for p in products if p.get("_currency")), "")
                     else:
-                        try:
-                            products = await fetch_products(client, shop, settings["max_pages"])
-                        except Partial as p:
-                            products, complete = p.products, False
-                            refused(shop, p.exc)
-                            partial.append(shop["name"])
-                            log.warning("%s refused a later page (%s); keeping the %d products read before it and resting the store", shop["name"], reason(p.exc), len(products))
-                        if not products:                                 # a store that suddenly lists nothing: renamed collection? keep what we have
+                        products, currency, complete = await fetch_shopify_atom(client, shop)
+                        if not products:                          # a store that suddenly lists nothing: renamed collection? keep what we have
                             log.warning("%s returned no products for '%s' — the collection may have been renamed or emptied; keeping what was found before", shop["name"], shop.get("collection") or "all products")
                             ok += 1
                             continue
-                        currency = await currency_of(client, shop)
                     items = build_items(products, shop, followed, currency=currency, today=today)
                     content.upsert_items("vinyl", shop["id"], items, baseline=not content.has_source("vinyl", shop["id"]))
                     if complete:
-                        content.drop_missing("vinyl", shop["id"], {i["external_id"] for i in items})   # only after a full, successful look
-                        if rest.pop(shop["id"], None) and was_blocked:
-                            log.info("%s is letting the radar read it again", shop["name"])
-                    if shop.get("kind") == "juno":
-                        crawled[shop["id"]] = {"at": int(time.time()), "sig": shop["collection"]}
+                        content.drop_missing("vinyl", shop["id"], {i["external_id"] for i in items})   # only after a full, non-truncated look
+                    elif kind == "shopify":
+                        prune_expired(shop["id"], today)
+                    if rest.pop(shop["id"], None) and was_blocked:
+                        log.info("%s is letting the radar read it again", shop["name"])
+                    if kind in ("juno", "wix"):
+                        crawled[shop["id"]] = {"at": int(now), "sig": shop.get("collection", "")}
                     ok += 1
                     found += len(items)
                 except Exception as exc:
@@ -828,7 +925,8 @@ class VinylWidget(Widget):
                         log.info("%s still turns automated readers away; asking again in a week", shop["name"])
                         continue
                     errors.append(f"{shop['name']}: {reason(exc)}")
-                    log.warning("%s couldn't be read: %s: %s", shop["name"], type(exc).__name__, exc)
+                    diag = f" [{_http_diag(exc.response)}]" if isinstance(exc, httpx.HTTPStatusError) else ""
+                    log.warning("%s couldn't be read: %s: %s%s", shop["name"], type(exc).__name__, exc, diag)
         db.put_settings(REST_KEY, rest)
         if errors and not ok:
             raise RuntimeError("; ".join(errors))

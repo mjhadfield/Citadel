@@ -28,7 +28,7 @@ def _clean(client):
         with db.db() as con:
             for t in ("event_log", "job_state", "feed_items", "followed_artists", "widget_cache"):
                 con.execute(f"DELETE FROM {t}")
-            con.execute("DELETE FROM widget_settings WHERE widget IN ('_schedule', 'radar')")
+            con.execute("DELETE FROM widget_settings WHERE widget IN ('_schedule', 'radar', ?, ?)", (vinyl.REST_KEY, vinyl.ROBOTS_KEY))
         logbook._known.clear()
     wipe()
     logbook.install()
@@ -431,7 +431,8 @@ def test_the_data_syncs_are_daily_and_staggered_and_the_local_ones_are_marked():
     ws = discover()
     times = {wid: schedule_of(w) for wid, w in ws.items()}
     daily = {wid: t["at"] for wid, t in times.items() if t["mode"] == "daily"}
-    assert daily == {"bins": "03:00", "releases": "04:00", "vinyl": "04:30", "radar": "05:00", "f1cal": "05:30", "shortcuts": "05:45"}   # one at a time, well apart, in the small hours
+    assert daily == {"bins": "03:00", "releases": "04:00", "radar": "05:00", "f1cal": "05:30", "shortcuts": "05:45"}   # one at a time, well apart, in the small hours
+    assert times["vinyl"] == {"mode": "every", "seconds": 12 * 3600}
     assert times["news"] == {"mode": "every", "seconds": 3600} and times["mostread"] == {"mode": "every", "seconds": 3600} and times["diary"] == {"mode": "every", "seconds": 1800}
     assert {wid for wid, w in ws.items() if w.local} == {"gigs", "system"}
     assert all(ws[w].min_interval >= 6 * 3600 for w in ("releases", "vinyl", "radar"))                          # never let anyone poll the heavy ones hourly
@@ -538,26 +539,28 @@ def test_a_juno_page_with_no_readable_records_is_an_error_not_an_empty_shelf(mon
 
 
 def test_a_store_that_suddenly_lists_nothing_keeps_its_items_and_says_so(monkeypatch):
+    from tests.test_vinyl import shop_routes
     content.add_artist("Gojira")
     shop = {"id": "earache", "name": "Earache", "url": "https://earache.example", "collection": "pre-orders", "enabled": True}
     content.upsert_items("vinyl", "earache", [{"external_id": "earache:g:m", "artist": "Gojira", "title": "Magma", "date": None, "meta": {"shop": "Earache"}}], baseline=True)
-    routes = {"https://earache.example/collections/": httpx.Response(200, json={"products": []}), "https://earache.example/meta.json": httpx.Response(200, json={"currency": "GBP"})}
-    patch_http(monkeypatch, vinyl, routes)
+    patch_http(monkeypatch, vinyl, shop_routes({"earache.example": []}))
     monkeypatch.setattr(vinyl.db, "cache_get", lambda widget: {"data": None})
+    monkeypatch.setattr(vinyl, "asyncio", SimpleNamespace(sleep=lambda s: REAL_SLEEP(0)))         # skip the politeness pauses
     out = run(vinyl.widget.fetch({**vinyl.widget.defaults, "shops": [shop]}))
     assert out["stores"] == 1 and [i["title"] for i in content.list_items("vinyl")["items"]] == ["Magma"]          # not wiped
     assert any("returned no products" in e["message"] for e in logbook.query(level="warning"))
 
 
 def test_one_broken_store_is_logged_by_name_while_the_others_carry_on(monkeypatch):
+    from tests.test_vinyl import prod, shop_routes
     content.add_artist("Gojira")
     good = {"id": "earache", "name": "Earache", "url": "https://earache.example", "collection": "pre-orders", "enabled": True}
     bad = {"id": "gone", "name": "Gone Store", "url": "https://gone.example", "collection": "pre-orders", "enabled": True}
-    ok = httpx.Response(200, json={"products": [{"title": 'Gojira "Magma" Vinyl - PRE-ORDER', "handle": "m", "product_type": "12\"", "tags": [], "published_at": "2026-09-01T00:00:00Z", "variants": [{"price": "30", "available": True}]}]})
-    patch_http(monkeypatch, vinyl, {"https://earache.example/collections/": ok, "https://earache.example/meta.json": httpx.Response(200, json={"currency": "GBP"}), "https://gone.example/": httpx.Response(500)})
+    routes = {**shop_routes({"earache.example": [prod('Gojira "Magma" Vinyl - PRE-ORDER', price="30", published="2026-09-01T00:00:00Z")]}),
+              "https://gone.example/": httpx.Response(500)}
+    patch_http(monkeypatch, vinyl, routes)
     monkeypatch.setattr(vinyl.db, "cache_get", lambda widget: {"data": None})
     monkeypatch.setattr(vinyl, "asyncio", SimpleNamespace(sleep=lambda s: REAL_SLEEP(0)))         # skip the politeness pauses
-    vinyl._currency_cache.clear()
     out = run(vinyl.widget.fetch({**vinyl.widget.defaults, "shops": [good, bad]}))
     assert out["stores"] == 1 and out["errors"] == ["Gone Store: HTTP 500"]
     assert any(e["source"] == "vinyl" and e["message"].startswith("Gone Store couldn't be read: HTTPStatusError") for e in logbook.query(level="warning"))

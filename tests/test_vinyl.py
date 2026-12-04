@@ -1,9 +1,11 @@
 """Vinyl radar (label/shop pre-orders) and the 'Various Artists' clean-up. Fixtures use the real title formats seen on the stores."""
 import asyncio
+import html
 import re
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
+from xml.sax.saxutils import escape as xml_escape
 
 import httpx
 import pytest
@@ -25,7 +27,7 @@ def _clean(client, monkeypatch):
         with db.db() as con:
             for t in ("feed_items", "followed_artists", "gigs"):
                 con.execute(f"DELETE FROM {t}")
-            con.execute("DELETE FROM widget_settings WHERE widget IN ('vinyl', ?)", (vinyl.REST_KEY,))
+            con.execute("DELETE FROM widget_settings WHERE widget IN ('vinyl', ?, ?)", (vinyl.REST_KEY, vinyl.ROBOTS_KEY))
     monkeypatch.setattr(vinyl, "asyncio", SimpleNamespace(sleep=lambda s: REAL_SLEEP(0)))     # the politeness pauses are real seconds; tests that check them patch their own
     monkeypatch.setattr(vinyl, "COOL_OFF", {})                                                   # the real cooling-off dates would silence the Juno tests
     wipe()
@@ -262,14 +264,46 @@ def test_preorders_read_newest_to_oldest_by_release_date_else_listing_date_with_
 
 # ======================================================= the sync itself (network faked)
 
-def shop_routes(products_by_shop, currency="GBP"):
-    def products(req):
-        return httpx.Response(200, json={"products": products_by_shop[req.url.host].get(int(req.url.params.get("page", 1)), [])})
+def atom_feed(products, *, currency="GBP", base_url="https://earache.example"):
+    entries = []
+    for i, p in enumerate(products, 1):
+        handle = p.get("handle") or f"prod-{i}"
+        link = p.get("_url") or f"{base_url}/products/{handle}"
+        imgs = "".join(f'<img width="200" src="{html.escape(im["src"], quote=True)}">' for im in p.get("images") or [] if im.get("src"))
+        summary = f"<table><tr><td>{imgs}</td><td>{p.get('body_html', '')}</td></tr></table>"
+        tags = "".join(f"<s:tag>{xml_escape(str(t))}</s:tag>" for t in p.get("tags") or [])
+        variants = "".join(
+            f'<s:variant><id>{xml_escape(link)}#v{j}</id><title>{xml_escape(v.get("title") or "Default Title")}</title>'
+            f'<s:price currency="{xml_escape(currency)}">{xml_escape(str(v.get("price", "")))}</s:price></s:variant>'
+            for j, v in enumerate(p.get("variants") or [{"title": "Default Title", "price": "24.99"}], 1)
+        )
+        entries.append(
+            f"<entry>"
+            f"<id>{xml_escape(str(p.get('id') or link))}</id>"
+            f"<published>{xml_escape(p.get('published_at') or '')}</published>"
+            f"<updated>{xml_escape(p.get('published_at') or '')}</updated>"
+            f'<link rel="alternate" type="text/html" href="{html.escape(link, quote=True)}"/>'
+            f"<title>{xml_escape(p['title'])}</title>"
+            f"<s:type>{xml_escape(p.get('product_type') or '')}</s:type>"
+            f"<s:vendor>{xml_escape(p.get('vendor') or '')}</s:vendor>"
+            f'<summary type="html">{xml_escape(summary)}</summary>'
+            f"{tags}{variants}"
+            f"</entry>"
+        )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:s="http://jadedpixel.com/-/spec/shopify">'
+        f"<title>Shop</title>{''.join(entries)}</feed>"
+    )
+
+
+def shop_routes(products_by_shop, currency="GBP", robots=""):
     routes = {}
-    for host in products_by_shop:
-        routes[f"https://{host}/collections/"] = products
-        routes[f"https://{host}/products.json"] = products
-        routes[f"https://{host}/meta.json"] = httpx.Response(200, json={"currency": currency})
+    for host, data in products_by_shop.items():
+        items = [x for p in sorted(data) for x in data[p]] if isinstance(data, dict) else list(data)
+        xml = atom_feed(items, currency=currency, base_url=f"https://{host}")
+        routes[f"https://{host}/robots.txt"] = httpx.Response(200, text=robots)
+        routes[f"https://{host}/collections/"] = httpx.Response(200, text=xml, headers={"content-type": "application/atom+xml; charset=utf-8"})
     return routes
 
 
@@ -280,8 +314,7 @@ def with_shops(*shops):
 def test_sync_finds_preorders_baselines_then_flags_new_and_drops_vanished(monkeypatch):
     for n in ("Gojira", "Ghost"):
         content.add_artist(n)
-    a = {"1": [prod('Gojira "Magma" Vinyl - PRE-ORDER')]}
-    live = {"earache.example": {1: a["1"]}}
+    live = {"earache.example": [prod('Gojira "Magma" Vinyl - PRE-ORDER')]}
     patch_http(monkeypatch, vinyl, shop_routes(live))
     s = with_shops(SHOP)
     out = run(vinyl.widget.fetch(s))
@@ -289,38 +322,71 @@ def test_sync_finds_preorders_baselines_then_flags_new_and_drops_vanished(monkey
     got = content.list_items("vinyl")
     assert [i["title"] for i in got["items"]] == ["Magma"] and got["new"] == 0                     # first sight of a shop: silent baseline
 
-    live["earache.example"][1] = [prod('Gojira "Magma" Vinyl - PRE-ORDER'), prod('Ghost "Skeletá" Vinyl - PRE-ORDER')]
+    live["earache.example"] = [prod('Gojira "Magma" Vinyl - PRE-ORDER'), prod('Ghost "Skeletá" Vinyl - PRE-ORDER')]
+    patch_http(monkeypatch, vinyl, shop_routes(live))
     assert run(vinyl.widget.fetch(s))["found"] == 2
     got = content.list_items("vinyl")
     assert got["new"] == 1 and [i["title"] for i in got["items"] if i["status"] == "new"] == ["Skeletá"]     # a NEW pre-order appears
 
-    live["earache.example"][1] = [prod('Ghost "Skeletá" Vinyl - PRE-ORDER')]                            # Magma shipped / sold out
+    live["earache.example"] = [prod('Ghost "Skeletá" Vinyl - PRE-ORDER')]                            # Magma shipped / sold out
+    patch_http(monkeypatch, vinyl, shop_routes(live))
     ghost = next(i["id"] for i in got["items"] if i["title"] == "Skeletá")
     run(vinyl.widget.fetch(s))
     assert [i["title"] for i in content.list_items("vinyl")["items"]] == ["Skeletá"]
     content.set_status(ghost, "pinned")
-    live["earache.example"][1] = []
+    live["earache.example"] = []
+    patch_http(monkeypatch, vinyl, shop_routes(live))
     run(vinyl.widget.fetch(s))
     assert [i["title"] for i in content.list_items("vinyl")["items"]] == ["Skeletá"]   # a pin outlives the listing
 
 
-def test_pagination_and_currency(monkeypatch):
-    content.add_artist("Gojira")
-    filler = [prod(f"Filler {i} - Vinyl - PRE-ORDER") for i in range(250)]
-    pages = {"earache.example": {1: filler, 2: [prod('Gojira "Fortitude" Vinyl - PRE-ORDER', price="30.00")]}}
-    patch_http(monkeypatch, vinyl, shop_routes(pages, currency="EUR"))
-    monkeypatch.setattr(vinyl, "asyncio", SimpleNamespace(sleep=lambda s: REAL_SLEEP(0)))          # skip the politeness delay between pages
-    vinyl._currency_cache.clear()
+def test_atom_feed_parses_real_store_shapes_currency_and_release_dates(monkeypatch):
+    content.add_artist("Karnivool"); content.add_artist("Judas Priest"); content.add_artist("Deathwish Band"); content.add_artist("Crown Lands")
+    earache_xml = atom_feed([
+        {**prod('Karnivool "Sound Awake" 2x12" Vinyl - PRE-ORDER', ptype="Artists A-Z", price="29.99",
+                body='<p><strong>Release Date: December 4, 2026</strong></p>'),
+         "images": [{"src": "https://cdn.shopify.com/s/files/1/sound-awake.jpg?v=1"}]},
+    ], currency="GBP", base_url="https://earache.example")
+    crash_xml = atom_feed([
+        {**crash_prod("Judas Priest - Sad Wings Of Destiny *Pre-Order", price="26.99", body=CRASH_BODY),
+         "variants": [{"title": "Limited Galaxy Vinyl LP", "price": "26.99"}, {"title": "CD Album", "price": "13.99"}]},
+    ], currency="GBP", base_url="https://www.crashrecords.co.uk")
+    deathwish_xml = atom_feed([
+        prod('Deathwish Band "Cycle" 12" - PRE-ORDER', ptype="Music", tags=["12\"", "meta-12-18-26", "Pre-Order", "Vinyl"], price="24.99"),
+    ], currency="USD", base_url="https://deathwish.example")
+    cm_xml = atom_feed([
+        prod('Crown Lands\t- Apocalypse - Ltd. 2xLP', ptype="2xLP", price="34.99"),
+    ], currency="EUR", base_url="https://cm.example")
+
+    ep, ec = vinyl.parse_shopify_atom(earache_xml, SHOP)
+    assert ec == "GBP" and len(ep) == 1
+    assert ep[0]["images"] == [{"src": "https://cdn.shopify.com/s/files/1/sound-awake.jpg?v=1"}]
+    assert vinyl.release_date(ep[0], date(2026, 12, 4)) == "2026-12-04"
+
+    cp, cc = vinyl.parse_shopify_atom(crash_xml, CRASH_SHOP)
+    assert cc == "GBP" and vinyl._price(cp[0]) == 26.99
+    assert vinyl.release_date(cp[0], TODAY) == "2026-09-25"
+
+    dp, dc = vinyl.parse_shopify_atom(deathwish_xml, SHOP)
+    assert dc == "USD" and vinyl.release_date(dp[0], TODAY) == "2026-12-18"
+
+    cmp, cmc = vinyl.parse_shopify_atom(cm_xml, SHOP)
+    assert cmc == "EUR" and "\t" not in cmp[0]["title"]
+    assert vinyl.parse_title(cmp[0]["title"]) == ("Crown Lands", "Apocalypse")
+
+    with pytest.raises(ValueError, match="Invalid Atom feed"):
+        vinyl.parse_shopify_atom("<html>not xml", SHOP)
+
+    patch_http(monkeypatch, vinyl, shop_routes({"earache.example": [prod('Karnivool "Sound Awake" 2x12" Vinyl - PRE-ORDER', price="30.00")]}, currency="EUR"))
     run(vinyl.widget.fetch(with_shops(SHOP)))
     item = content.list_items("vinyl")["items"][0]
-    assert item["title"] == "Fortitude" and item["subtitle"] == '12" · €30.00 · Earache'          # found on page 2, priced in the shop's currency
+    assert item["title"] == "Sound Awake" and item["subtitle"] == '2×LP · €30.00 · Earache'
 
 
 def test_one_broken_store_does_not_hide_the_others_and_never_empties_its_own_items(monkeypatch):
     content.add_artist("Gojira"); content.add_artist("Ghost")
     other = {**SHOP, "id": "other", "name": "Other", "url": "https://other.example"}
-    live = {"earache.example": {1: [prod('Gojira "Magma" Vinyl - PRE-ORDER')]}, "other.example": {1: [prod('Ghost "Skeletá" Vinyl - PRE-ORDER')]}}
-    vinyl._currency_cache.clear()
+    live = {"earache.example": [prod('Gojira "Magma" Vinyl - PRE-ORDER')], "other.example": [prod('Ghost "Skeletá" Vinyl - PRE-ORDER')]}
     patch_http(monkeypatch, vinyl, shop_routes(live))
     s = with_shops(SHOP, other)
     assert run(vinyl.widget.fetch(s))["found"] == 2
@@ -342,8 +408,7 @@ def test_muted_artists_are_not_searched_for_and_disabled_shops_hide_at_once(monk
     content.add_artist("Gojira"); content.add_artist("Ghost")
     ghost = next(a["id"] for a in content.list_artists() if a["name"] == "Ghost")
     content.set_artist_status(ghost, "mute")
-    live = {"earache.example": {1: [prod('Gojira "Magma" Vinyl - PRE-ORDER'), prod('Ghost "Skeletá" Vinyl - PRE-ORDER')]}}
-    vinyl._currency_cache.clear()
+    live = {"earache.example": [prod('Gojira "Magma" Vinyl - PRE-ORDER'), prod('Ghost "Skeletá" Vinyl - PRE-ORDER')]}
     patch_http(monkeypatch, vinyl, shop_routes(live))
     run(vinyl.widget.fetch(with_shops(SHOP)))
     assert [i["title"] for i in content.list_items("vinyl")["items"]] == ["Magma"]
@@ -401,9 +466,8 @@ def test_store_settings_are_validated_and_ids_stay_unique():
 
 
 def test_check_shop_reports_what_it_finds(monkeypatch):
-    routes = shop_routes({"good.example": {1: [prod('Gojira "Magma" Vinyl - PRE-ORDER'), prod("Band - CD", ptype="CD"), prod('Ghost "Skeletá" Vinyl')]}}, currency="GBP")
+    routes = shop_routes({"good.example": [prod('Gojira "Magma" Vinyl - PRE-ORDER'), prod("Band - CD", ptype="CD"), prod('Ghost "Skeletá" Vinyl')]}, currency="GBP")
     patch_http(monkeypatch, vinyl, routes)
-    vinyl._currency_cache.clear()
     res = run(vinyl.check_shop("https://good.example", "pre-orders"))
     assert res["ok"] is True and res["products"] == 3 and res["vinyl_preorders"] == 2 and res["currency"] == "GBP" and res["sample"][0].startswith("Gojira")
     res = run(vinyl.check_shop("https://good.example", ""))
@@ -555,9 +619,8 @@ def test_crash_records_products_become_items_with_real_release_dates_and_no_stra
 def test_crash_records_check_and_fetch_use_the_normal_shopify_path(monkeypatch):
     """Crash Records is an ordinary Shopify store (unlike Juno): the existing fetch/check code needs nothing special for it."""
     content.add_artist("Gorillaz")
-    routes = {**shop_routes({"www.crashrecords.co.uk": {1: [crash_prod("Gorillaz - Plastic Beach (Colour Blend) *Pre-Order", price="25.99")]}})}
+    routes = {**shop_routes({"www.crashrecords.co.uk": [crash_prod("Gorillaz - Plastic Beach (Colour Blend) *Pre-Order", price="25.99")]})}
     patch_http(monkeypatch, vinyl, routes)
-    vinyl._currency_cache.clear()
     out = run(vinyl.widget.fetch(with_shops(CRASH_SHOP)))
     assert out["stores"] == 1 and out["found"] == 1
     assert [i["title"] for i in content.list_items("vinyl")["items"]] == ["Plastic Beach (Colour Blend)"]
@@ -687,10 +750,9 @@ def test_juno_is_read_at_most_once_a_day_and_again_when_its_sections_change(monk
 
 def test_juno_failure_is_reported_without_touching_other_stores_or_its_own_items(monkeypatch):
     content.add_artist("Brutal Truth"); content.add_artist("Gojira")
-    routes = {**shop_routes({"earache.example": {1: [prod('Gojira "Magma" Vinyl - PRE-ORDER')]}}), "https://www.juno.example/": httpx.Response(503)}
+    routes = {**shop_routes({"earache.example": [prod('Gojira "Magma" Vinyl - PRE-ORDER')]}), "https://www.juno.example/": httpx.Response(503)}
     patch_http(monkeypatch, vinyl, routes)
     monkeypatch.setattr(vinyl.db, "cache_get", lambda widget: {"data": None})
-    vinyl._currency_cache.clear()
     out = run(vinyl.widget.fetch(with_shops(SHOP, JUNO)))
     assert out["stores"] == 1 and out["errors"] == ["Juno: HTTP 503"] and "juno" not in out["crawled"]
     assert [i["title"] for i in content.list_items("vinyl")["items"]] == ["Magma"]
@@ -771,55 +833,99 @@ def counting(routes, seen):
     return {k: wrap(v) for k, v in routes.items()}
 
 
-def test_pages_of_a_store_are_ten_seconds_apart_and_stores_three(monkeypatch):
+def test_shopify_stores_space_out_and_robots_txt_is_cached(monkeypatch):
     content.add_artist("Gojira")
-    filler = [prod(f"Filler {i} - Vinyl - PRE-ORDER") for i in range(250)]
     other = {**SHOP, "id": "other", "name": "Other", "url": "https://other.example"}
-    patch_http(monkeypatch, vinyl, shop_routes({"earache.example": {1: filler, 2: [prod('Gojira "Magma" Vinyl - PRE-ORDER')]}, "other.example": {1: []}}))
-    vinyl._currency_cache.clear()
+    seen = []
+    routes = shop_routes({"earache.example": [prod('Gojira "Magma" Vinyl - PRE-ORDER')], "other.example": []})
+    patch_http(monkeypatch, vinyl, counting(routes, seen))
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(vinyl, "time", SimpleNamespace(time=lambda: clock["now"]))
     sleeps = paced(monkeypatch)
     run(vinyl.widget.fetch(with_shops(SHOP, other)))
-    assert sleeps == [vinyl.SHOPIFY_PAGE_GAP, vinyl.STORE_GAP, vinyl.STORE_GAP]          # page 2, before Earache's meta.json, before the next store (Other lists nothing: no meta.json)
-    assert vinyl.SHOPIFY_PAGE_GAP >= 10 and vinyl.STORE_GAP >= 3
+    # Cold run: each store reads robots.txt then pauses ROBOTS_GAP before .atom, and Shopify stores pause SHOPIFY_STORE_GAP between stores
+    assert sleeps == [vinyl.ROBOTS_GAP, vinyl.SHOPIFY_STORE_GAP, vinyl.ROBOTS_GAP]
+    assert vinyl.ROBOTS_GAP >= 10 and vinyl.SHOPIFY_STORE_GAP >= 15
+    assert [p for _, p, _ in seen] == ["/robots.txt", "/collections/pre-orders.atom", "/robots.txt", "/collections/pre-orders.atom"]
+
+    # Subsequent run within 7 days uses cached robots.txt (no /robots.txt requests, no ROBOTS_GAP sleep)
+    seen.clear(); sleeps.clear()
+    clock["now"] += 12 * 3600
+    run(vinyl.widget.fetch(with_shops(SHOP, other)))
+    assert [p for _, p, _ in seen] == ["/collections/pre-orders.atom", "/collections/pre-orders.atom"]
+    assert sleeps == [vinyl.SHOPIFY_STORE_GAP]
+
+    # After 7 days robots.txt is refreshed once
+    seen.clear(); sleeps.clear()
+    clock["now"] += vinyl.ROBOTS_TTL + 60
+    run(vinyl.widget.fetch(with_shops(SHOP, other)))
+    assert [p for _, p, _ in seen] == ["/robots.txt", "/collections/pre-orders.atom", "/robots.txt", "/collections/pre-orders.atom"]
+    assert sleeps == [vinyl.ROBOTS_GAP, vinyl.SHOPIFY_STORE_GAP, vinyl.ROBOTS_GAP]
+
+
+def test_shopify_feed_requests_never_echo_robots_cookies(monkeypatch):
+    seen_cookies = []
+    def robots(req):
+        return httpx.Response(200, text="", headers={"Set-Cookie": "_shopify_essential=abc; Path=/; HttpOnly"})
+    def atom(req):
+        seen_cookies.append(req.headers.get("cookie"))
+        return httpx.Response(200, text=atom_feed([prod('Gojira "Magma" Vinyl - PRE-ORDER')]))
+    patch_http(monkeypatch, vinyl, {"https://earache.example/robots.txt": robots, "https://earache.example/collections/": atom})
+    paced(monkeypatch)
+    out = run(vinyl.widget.fetch(with_shops(SHOP)))
+    assert out["stores"] == 1 and seen_cookies == [None]
 
 
 def test_a_crawl_delay_longer_than_ours_is_obeyed(monkeypatch):
-    filler = [prod(f"Filler {i} - Vinyl - PRE-ORDER") for i in range(250)]
-    routes = {**shop_routes({"earache.example": {1: filler, 2: []}}), "https://earache.example/robots.txt": httpx.Response(200, text="User-agent: *\nCrawl-delay: 30\n")}
+    routes = shop_routes({"earache.example": []}, robots="User-agent: *\nCrawl-delay: 30\n")
     patch_http(monkeypatch, vinyl, routes)
     sleeps = paced(monkeypatch)
     async def go():
         async with httpx.AsyncClient() as client:
-            return await vinyl.fetch_products(client, SHOP, 5)
+            return await vinyl.fetch_shopify_atom(client, SHOP, sleep=lambda s: _rec_sleep(sleeps, s))
+    async def _rec_sleep(buf, s):
+        buf.append(s)
     run(go())
     assert sleeps == [30.0]
 
 
-def test_a_refused_later_page_keeps_what_was_read_drops_nothing_and_rests_the_store(monkeypatch):
-    content.add_artist("Gojira"); content.add_artist("Ghost")
-    content.upsert_items("vinyl", "earache", [{"external_id": "earache:ghost:old", "artist": "Ghost", "title": "Older", "date": None, "meta": {"shop": "Earache"}}], baseline=True)
-    page1 = [prod('Gojira "Magma" Vinyl - PRE-ORDER')] + [prod(f"Filler {i} - Vinyl - PRE-ORDER") for i in range(249)]
-    seen = []
-    def products(req):
-        return httpx.Response(200, json={"products": page1}) if req.url.params.get("page") == "1" else httpx.Response(429, headers={"Retry-After": "60"})
-    patch_http(monkeypatch, vinyl, counting({"https://earache.example/collections/": products, "https://earache.example/meta.json": httpx.Response(200, json={"currency": "GBP"})}, seen))
-    vinyl._currency_cache.clear()
+def test_rolling_atom_window_keeps_active_items_and_expires_old_ones(monkeypatch):
+    content.add_artist("Gojira"); content.add_artist("Ghost"); content.add_artist("Anthrax")
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(vinyl, "time", SimpleNamespace(time=lambda: clock["now"]))
+    old_seen = int(clock["now"]) - (vinyl.EXPIRED_UNDATED_DAYS + 2) * 86400
+    with db.db() as con:
+        for ext, art, title, d, st, seen_at in [
+            ("earache:ghost:old-rel", "Ghost", "Released Long Ago", (date.today() - timedelta(days=vinyl.EXPIRED_RELEASE_DAYS + 5)).isoformat(), "seen", int(clock["now"])),
+            ("earache:ghost:recent-rel", "Ghost", "Released Yesterday", (date.today() - timedelta(days=1)).isoformat(), "seen", int(clock["now"])),
+            ("earache:ghost:old-undated", "Ghost", "Stale Undated", None, "seen", old_seen),
+            ("earache:ghost:fresh-undated", "Ghost", "Fresh Undated", None, "seen", int(clock["now"]) - 5 * 86400),
+            ("earache:anthrax:pinned-old", "Anthrax", "Pinned Forever", (date.today() - timedelta(days=60)).isoformat(), "pinned", old_seen),
+            ("earache:anthrax:bought-old", "Anthrax", "Purchased Forever", (date.today() - timedelta(days=60)).isoformat(), "purchased", old_seen),
+        ]:
+            con.execute("INSERT INTO feed_items (kind, source, external_id, artist, title, subtitle, url, date, meta, status, first_seen, last_seen) "
+                        "VALUES ('vinyl', 'earache', ?, ?, ?, '', 'https://earache.example/x', ?, '{}', ?, ?, ?)",
+                        (ext, art, title, d, st, seen_at, seen_at))
+
+    # Full 25-entry Atom feed (complete=False): active items stay, expired items are pruned, pinned & purchased survive
+    page = [prod('Gojira "Magma" Vinyl - PRE-ORDER')] + [prod(f"Filler {i} - Vinyl - PRE-ORDER") for i in range(vinyl.ATOM_LIMIT - 1)]
+    patch_http(monkeypatch, vinyl, shop_routes({"earache.example": page}))
     out = run(vinyl.widget.fetch(with_shops(SHOP)))
-    assert out["errors"] == [] and out["partial"] == ["Earache"] and out["stores"] == 1
-    assert sorted(i["title"] for i in content.list_items("vinyl")["items"]) == ["Magma", "Older"]          # page 1's find is used; nothing dropped on a partial look
-    assert [p for _, path, p in seen if path.endswith("products.json")] == ["1", "2"]                         # page 2 asked once, never retried
-    assert db.get_settings(vinyl.REST_KEY)["earache"]["n"] == 1
-    assert "only partly read Earache" in vinyl.widget.summarise(out)
+    assert out["stores"] == 1 and out["found"] == 1
+    titles = {i["title"] for i in content.list_items("vinyl")["items"]}
+    assert titles == {"Magma", "Released Yesterday", "Fresh Undated", "Pinned Forever"}
+    assert [p["title"] for p in content.list_purchased("vinyl")] == ["Purchased Forever"]
 
 
-def test_a_store_that_refuses_rests_for_longer_each_time_even_through_recheck_and_recovers(monkeypatch):
+def test_a_store_that_refuses_rests_for_longer_each_time_even_through_recheck_and_recovers(monkeypatch, caplog):
     content.add_artist("Gojira")
     seen = []
     state = {"code": 429}
-    def products(req):
-        return httpx.Response(state["code"], json={"products": [prod('Gojira "Magma" Vinyl - PRE-ORDER')]})
-    patch_http(monkeypatch, vinyl, counting({"https://earache.example/collections/": products, "https://earache.example/meta.json": httpx.Response(200, json={"currency": "GBP"})}, seen))
-    vinyl._currency_cache.clear()
+    def atom_resp(req):
+        return httpx.Response(state["code"], text="local_rate_limited" if state["code"] == 429 else atom_feed([prod('Gojira "Magma" Vinyl - PRE-ORDER')]),
+                              headers={"server": "cloudflare", "retry-after": "60", "cf-ray": "abc123-MAN", "content-type": "text/plain" if state["code"] == 429 else "application/atom+xml"})
+    routes = {"https://earache.example/robots.txt": httpx.Response(200, text=""), "https://earache.example/collections/": atom_resp}
+    patch_http(monkeypatch, vinyl, counting(routes, seen))
     clock = {"now": 1_800_000_000.0}
     monkeypatch.setattr(vinyl, "time", SimpleNamespace(time=lambda: clock["now"]))
     s = with_shops(SHOP)
@@ -827,8 +933,9 @@ def test_a_store_that_refuses_rests_for_longer_each_time_even_through_recheck_an
 
     with pytest.raises(RuntimeError, match="Earache: too many requests"):
         run(vinyl.widget.fetch(s))                                                       # the only store refused: a real error
+    assert "server=cloudflare retry-after=60 cf-ray=abc123-MAN body='local_rate_limited'" in caplog.text
     rest = db.get_settings(vinyl.REST_KEY)["earache"]
-    assert rest["n"] == 1 and rest["until"] == clock["now"] + day - 7200               # saved even though the pass failed
+    assert rest["n"] == 1 and rest["until"] == clock["now"] + day - 7200 and rest["via"] == "atom"
     asked = len(seen)
     clock["now"] += 3600                                                                 # a Recheck (or the scheduler's failure retry) an hour later…
     out = run(vinyl.widget.fetch({**s, "_forced": True}))
@@ -837,7 +944,7 @@ def test_a_store_that_refuses_rests_for_longer_each_time_even_through_recheck_an
     clock["now"] += day                                                                  # next day: asked again, refused again → 2 days
     with pytest.raises(RuntimeError):
         run(vinyl.widget.fetch(s))
-    assert db.get_settings(vinyl.REST_KEY)["earache"] == {"n": 2, "until": int(clock["now"] + 2 * day - 7200), "blocked": False}
+    assert db.get_settings(vinyl.REST_KEY)["earache"] == {"n": 2, "until": int(clock["now"] + 2 * day - 7200), "blocked": False, "via": "atom"}
     for _ in range(4):                                                                   # keeps refusing: capped at a week
         clock["now"] += vinyl.REST_DAYS_MAX * day
         with pytest.raises(RuntimeError):
@@ -850,8 +957,47 @@ def test_a_store_that_refuses_rests_for_longer_each_time_even_through_recheck_an
     assert db.get_settings(vinyl.REST_KEY) == {}                                         # a full read clears the rest
 
 
+def test_stale_products_json_rest_entries_are_cleared_for_atom_reader(monkeypatch):
+    content.add_artist("Gojira")
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(vinyl, "time", SimpleNamespace(time=lambda: clock["now"]))
+    db.put_settings(vinyl.REST_KEY, {"earache": {"n": 5, "until": int(clock["now"] + 5 * 86400), "blocked": False}})
+    patch_http(monkeypatch, vinyl, shop_routes({"earache.example": [prod('Gojira "Magma" Vinyl - PRE-ORDER')]}))
+    out = run(vinyl.widget.fetch(with_shops(SHOP)))
+    assert out["stores"] == 1 and out["found"] == 1 and out["resting"] == []
+    assert db.get_settings(vinyl.REST_KEY) == {}
+
+
+def test_wix_runs_at_most_once_per_day_and_schedule_is_12h(monkeypatch):
+    assert (vinyl.widget.interval, vinyl.widget.daily_at, vinyl.widget.min_interval) == (12 * 3600, None, 6 * 3600)
+    content.add_artist("Gojira")
+    seen = []
+    wix_shop = {"id": "nesi-media", "name": "Nesi Media", "url": "https://www.nesi.example", "kind": "wix", "collection": "", "enabled": True}
+    sitemap = '<urlset><url><loc>https://www.nesi.example/product-page/gojira-magma-lp</loc><lastmod>2026-12-01</lastmod></url></urlset>'
+    product_html = '<script type="application/ld+json">{"@type":"Product","name":"Gojira - Magma Vinyl LP","offers":{"price":"250","priceCurrency":"HKD","availability":"https://schema.org/InStock"}}</script>'
+    routes = {
+        "https://www.nesi.example/robots.txt": httpx.Response(200, text=""),
+        "https://www.nesi.example/store-products-sitemap.xml": httpx.Response(200, text=sitemap),
+        "https://www.nesi.example/product-page/": httpx.Response(200, text=product_html),
+    }
+    patch_http(monkeypatch, vinyl, counting(routes, seen))
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(vinyl, "time", SimpleNamespace(time=lambda: clock["now"]))
+    monkeypatch.setattr(vinyl.db, "cache_get", lambda widget: {"data": None})
+    out = run(vinyl.widget.fetch(with_shops(wix_shop)))
+    assert out["stores"] == 1 and out["found"] == 1
+    first_calls = len(seen)
+    monkeypatch.setattr(vinyl.db, "cache_get", lambda widget: {"data": out})
+    clock["now"] += 12 * 3600
+    out2 = run(vinyl.widget.fetch(with_shops(wix_shop)))
+    assert out2["stores"] == 1 and len(seen) == first_calls                              # 12h later: Wix skipped without re-crawling
+    clock["now"] += 13 * 3600
+    run(vinyl.widget.fetch(with_shops(wix_shop)))
+    assert len(seen) > first_calls                                                       # >24h later: crawled again
+
+
 def test_a_long_retry_after_is_honoured_over_the_daily_rest(monkeypatch):
-    patch_http(monkeypatch, vinyl, {"https://earache.example/collections/": httpx.Response(429, headers={"Retry-After": str(3 * 86400)})})
+    patch_http(monkeypatch, vinyl, {**shop_routes({"earache.example": []}), "https://earache.example/collections/": httpx.Response(429, headers={"Retry-After": str(3 * 86400)})})
     clock = {"now": 1_800_000_000.0}
     monkeypatch.setattr(vinyl, "time", SimpleNamespace(time=lambda: clock["now"]))
     with pytest.raises(RuntimeError):
@@ -860,7 +1006,7 @@ def test_a_long_retry_after_is_honoured_over_the_daily_rest(monkeypatch):
 
 
 def test_an_outage_is_not_a_refusal_and_does_not_rest_the_store(monkeypatch):
-    patch_http(monkeypatch, vinyl, {"https://earache.example/collections/": httpx.Response(503)})
+    patch_http(monkeypatch, vinyl, {**shop_routes({"earache.example": []}), "https://earache.example/collections/": httpx.Response(503)})
     with pytest.raises(RuntimeError, match="Earache: HTTP 503"):
         run(vinyl.widget.fetch(with_shops(SHOP)))
     assert db.get_settings(vinyl.REST_KEY) == {}
@@ -878,11 +1024,12 @@ def test_a_robots_txt_that_turns_us_away_means_leave_the_site_alone_for_a_week(m
         run(vinyl.widget.fetch(with_shops(JUNO)))
     assert [path for _, path, _ in seen] == ["/robots.txt"]                              # never went past robots.txt
     assert db.get_settings(vinyl.REST_KEY)["juno"]["until"] == clock["now"] + vinyl.REST_DAYS_MAX * 86400 - 7200
+    assert db.get_settings(vinyl.ROBOTS_KEY) == {}                                       # refused robots.txt is never cached
 
 
 def test_a_shopify_store_whose_robots_txt_disallows_the_catalogue_is_not_read(monkeypatch):
     seen = []
-    routes = {**shop_routes({"earache.example": {1: [prod('Gojira "Magma" Vinyl - PRE-ORDER')]}}), "https://earache.example/robots.txt": httpx.Response(200, text="User-agent: *\nDisallow: /collections/\n")}
+    routes = {**shop_routes({"earache.example": [prod('Gojira "Magma" Vinyl - PRE-ORDER')]}), "https://earache.example/robots.txt": httpx.Response(200, text="User-agent: *\nDisallow: /collections/\n")}
     patch_http(monkeypatch, vinyl, counting(routes, seen))
     with pytest.raises(RuntimeError, match="Earache: blocks automated readers"):
         run(vinyl.widget.fetch(with_shops(SHOP)))
@@ -912,7 +1059,7 @@ def test_a_blocked_store_is_reported_once_then_checked_quietly_each_week_until_i
     clock = {"now": 1_800_000_000.0}
     monkeypatch.setattr(vinyl, "time", SimpleNamespace(time=lambda: clock["now"]))
     s, week = with_shops(SHOP, JUNO), vinyl.REST_DAYS_MAX * 86400
-    patch_routes = {**shop_routes({"earache.example": {1: []}}), **routes}
+    patch_routes = {**shop_routes({"earache.example": []}), **routes}
     patch_http(monkeypatch, vinyl, counting(patch_routes, seen))
 
     assert run(vinyl.widget.fetch(s))["errors"] == ["Juno: blocks automated readers"]      # the first time: said out loud
