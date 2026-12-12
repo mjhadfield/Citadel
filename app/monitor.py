@@ -127,7 +127,7 @@ def memory_tight(mem: dict[str, int]) -> bool:
     return bool(low_ram and swapping)
 
 
-DISKS = ("/", "/home")
+DISKS = ("/", "/home", "/mnt/data")
 DISK_LOW_FRACTION, DISK_LOW_BYTES = 0.10, 15 * 1024**3
 
 
