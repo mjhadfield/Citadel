@@ -10,7 +10,7 @@ const LONG = 10;                                          // the music cards sho
 
 const empty = (icon, title, text, extra = '') =>
   `<div class="empty">${ico(icon)}<div class="empty__title">${esc(title)}</div><p>${esc(text)}</p>${extra}</div>`;
-const settingsLink = label => `<a class="btn btn--go" href="/settings#music">${esc(label)}</a>`;
+const settingsLink = (label, target = 'gigs/booked') => `<a class="btn btn--go" href="/settings#${target}">${esc(label)}</a>`;
 const staleChip = w => (w.error ? ' <span class="chip chip--warn">stale</span>' : '');
 const newChip = n => (n ? ` <span class="chip chip--new">${n} new</span>` : '');
 
@@ -143,7 +143,7 @@ function feedCard(s, ctx, { w, kind, render, extra, emptyIcon, emptyTitle, empty
   const list = ctx.expanded ? narrow(d, ctx, today, extra) : d.items;
   if (!list.length) {
     if (ctx.expanded && (ctx.filter !== 'all' || ctx.search)) return { meta, body: empty(emptyIcon, 'Nothing matches', 'Try a different filter.') };
-    if (d.following === 0 && kind !== 'news') return { meta, body: empty(emptyIcon, 'Follow some artists', 'Choose the artists to watch in Settings → Music.', settingsLink('Choose artists')) };
+    if (d.following === 0 && kind !== 'news') return { meta, body: empty(emptyIcon, 'Follow some artists', 'Choose the artists to watch in Settings → Gigs & artists.', settingsLink('Choose artists', 'gigs/artists')) };
     return { meta, body: empty(emptyIcon, w.fetched_at == null ? 'Syncing…' : emptyTitle, w.fetched_at == null ? 'Gathering the first results — this takes a few minutes.' : emptyText) };
   }
   const rows = list.map((it, k) => render(it, k, k >= compact, today)).join('');
@@ -154,7 +154,7 @@ function feedCard(s, ctx, { w, kind, render, extra, emptyIcon, emptyTitle, empty
 function releases(s, ctx) {
   const w = s.widgets.releases;
   return feedCard(s, ctx, { w, kind: 'release', render: (it, k, hide) => musicRow(it, k, hide),
-    emptyIcon: 'disc', emptyTitle: 'No new albums yet', emptyText: `Watching ${w.data?.following ?? 0} artists for new studio albums.`, unit: 'albums · musicbrainz', compact: LONG });
+    emptyIcon: 'disc', emptyTitle: 'No new albums yet', emptyText: `Watching ${w.data?.following ?? 0} artists for new studio albums.`, unit: 'albums', compact: LONG });
 }
 
 // ---- Vinyl radar: records you can pre-order, and what's already been bought ----------------------------------------
@@ -200,7 +200,7 @@ export function preorderRowWith(it, lead) {
 function preorderList(s) {
   const list = s.widgets.vinyl.data?.preorders || [];
   if (!list.length) {
-    return { meta: '0 confirmed', body: empty('disc', 'No confirmed pre-orders yet', "Mark a pre-order as Purchased on the radar, or add one bought elsewhere in Settings → Music.", settingsLink('Add a purchase')) };
+    return { meta: '0 confirmed', body: empty('disc', 'No confirmed pre-orders yet', "Mark a pre-order as Purchased on the radar, or add one bought elsewhere in Settings → Releases & vinyl.", settingsLink('Add a purchase', 'vinyl/preorders')) };
   }
   return { meta: `${list.length} confirmed`, body: `<ul class="rows rows--cols">${list.map(preorderRow).join('')}</ul>` };
 }
@@ -220,7 +220,7 @@ function vinyl(s, ctx) {
 function radar(s, ctx) {
   const w = s.widgets.radar;
   if (!w.configured) {
-    return { meta: 'needs a key', body: empty('bolt', 'Gig radar needs a Ticketmaster key', 'A free key finds upcoming shows near you for the artists you follow.', settingsLink('Add key')) };
+    return { meta: 'needs a key', body: empty('bolt', 'Gig radar needs a Ticketmaster key', 'A free key finds upcoming shows near you for the artists you follow.', settingsLink('Add key', 'gigs/radar')) };
   }
   return feedCard(s, ctx, { w, kind: 'radar', render: (it, k, hide) => plainRow(it, k, hide),
     extra: { tribute: i => !!i.meta?.tribute },
@@ -277,7 +277,7 @@ const CURATE = [{ label: 'All', value: 'all' }, { label: 'New', value: 'new' }, 
 const DISMISSED = { label: 'Dismissed', value: 'dismissed' };
 
 export const contentCards = [
-  { id: 'gigs', area: 'gig', label: 'Next gig', render: gigs, headerAction: { icon: 'plus', label: 'Add a gig', href: '/settings?add=gig#music' },
+  { id: 'gigs', area: 'gig', label: 'Next gig', render: gigs, headerAction: { icon: 'plus', label: 'Add a gig', href: '/settings?add=gig#gigs/booked' },
     filters: [{ label: 'Upcoming', value: 'upcoming' }, { label: 'Past', value: 'past' }, { label: 'All', value: 'all' }], defaultFilter: 'upcoming' },
   { id: 'releases', area: 'rel', label: 'Releases', flush: true, render: releases, search: true, markSeen: 'release',
     filters: [...CURATE, { label: 'Upcoming', value: 'upcoming' }, DISMISSED] },

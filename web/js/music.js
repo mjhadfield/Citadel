@@ -133,8 +133,8 @@ function renderTop() {
   if (!ov) return;
   const s = ov.spotify;
   let status;
-  if (!s.configured) status = `<a href="/settings#listen"><span class="dot dot--warn"></span> Spotify isn’t set up</a>`;
-  else if (s.expired || !s.connected) status = `<a href="/settings#listen"><span class="dot dot--warn"></span> <span class="warn">${s.expired ? 'Spotify login ran out — reconnect' : 'Connect Spotify'}</span></a>`;
+  if (!s.configured) status = `<a href="/settings#spotify/connect"><span class="dot dot--warn"></span> Spotify isn’t set up</a>`;
+  else if (s.expired || !s.connected) status = `<a href="/settings#spotify/connect"><span class="dot dot--warn"></span> <span class="warn">${s.expired ? 'Spotify login ran out — reconnect' : 'Connect Spotify'}</span></a>`;
   else if (s.resting) status = `<span class="dot dot--warn"></span> <span class="warn">Spotify paused until ${esc(s.resting.match(/until (.+?) —/)?.[1] || 'later')}</span>`;
   else status = `<span class="dot dot--ok"></span>Spotify${s.user ? ` · ${esc(s.user)}` : ''}${s.days_left != null ? `<span class="dim${s.days_left <= 14 ? ' warn' : ''}"> · login good for ${s.days_left} days</span>` : ''}`;
   const mini = bar === 'hidden' && pl?.active
@@ -142,8 +142,8 @@ function renderTop() {
     : bar === 'hidden' ? `<button type="button" class="mu-mini" data-mu-bar="full" title="Show the player"><span class="eq"><i></i><i></i><i></i></span><span>Player</span></button>` : '';
   $('#mu-status').innerHTML = mini + status;
   $('#mu-banner').innerHTML = !ov.library.available
-    ? `<div class="mu__banner">${ico('alert')}<span>Music Companion’s database wasn’t found, so playlists from your own listening can’t be built.</span><a class="btn" href="/settings#listen">Settings</a></div>`
-    : !s.connected ? `<div class="mu__banner">${ico('wave')}<span>Connect Spotify to save playlists to your account and control playback. Designing and previewing works already.</span><a class="btn btn--go" href="/settings#listen">Set up Spotify</a></div>`
+    ? `<div class="mu__banner">${ico('alert')}<span>Music Companion’s database wasn’t found, so playlists from your own listening can’t be built.</span><a class="btn" href="/settings#spotify/services">Settings</a></div>`
+    : !s.connected ? `<div class="mu__banner">${ico('wave')}<span>Connect Spotify to save playlists to your account and control playback. Designing and previewing works already.</span><a class="btn btn--go" href="/settings#spotify/connect">Set up Spotify</a></div>`
     : s.resting ? `<div class="mu__banner">${ico('history')}<span>${esc(s.resting)}. Until then Citadel doesn’t contact Spotify at all, so playback controls and saving playlists wait too.</span></div>` : '';
 }
 
@@ -448,12 +448,12 @@ function gigsHtml() {
   const g = gigsData.booked.find(x => x.id === gigSel);
   let hero;
   if (!g) {
-    hero = `<section class="card mcard"><div class="card__in"><div class="mu-empty">${ico('bolt')}<b>No gigs booked</b>Add your tickets in Settings → Music and they’ll show here with a predicted setlist.<br><a class="btn btn--go" href="/settings?add=gig#music">Add a gig</a></div></div></section>`;
+    hero = `<section class="card mcard"><div class="card__in"><div class="mu-empty">${ico('bolt')}<b>No gigs booked</b>Add your tickets in Settings → Gigs &amp; artists and they’ll show here with a predicted setlist.<br><a class="btn btn--go" href="/settings?add=gig#gigs/booked">Add a gig</a></div></div></section>`;
   } else {
     const p = predictions[g.artist];
     const made = gigsData.made[`gig:${g.id}`];
     let list;
-    if (!gigsData.setlistfm) list = `<p class="note-line">Predicted setlists need a Setlist.fm key — <a href="/settings#listen">Settings → Music page</a>.</p>`;
+    if (!gigsData.setlistfm) list = `<p class="note-line">Predicted setlists need a Setlist.fm key — <a href="/settings#spotify/services">Settings → Spotify &amp; playlists</a>.</p>`;
     else if (!p || p === 'loading') list = '<div class="mu-empty"><span class="spin"></span></div>';
     else if (p.error) list = `<p class="err-line">${esc(p.error)}</p>`;
     else if (!p.songs.length) list = `<p class="note-line">Setlist.fm has no recent setlists for ${esc(g.artist)} yet.</p>`;
@@ -571,11 +571,11 @@ function buyingHtml() {
   const card = inner => `<section class="card mcard mu-full" id="mu-buying"><div class="card__in">${inner}</div></section>`;
   if (!buy) return card(`<div class="mu-empty"><span class="spin"></span></div>`);
   if (buy.failed) return card(failedHtml(buy.failed, 'buying'));
-  if (!buy.ready) return card(`<div class="mu-empty">${ico('bag')}<b>Connect Discogs</b>Add a Discogs personal access token in Settings → Music page, and Citadel will look for good prices on the albums you play most but don’t own on vinyl.<br><a class="btn btn--go" href="/settings#listen">Set up Discogs</a></div>`);
+  if (!buy.ready) return card(`<div class="mu-empty">${ico('bag')}<b>Connect Discogs</b>Add a Discogs personal access token in Settings → Spotify &amp; playlists, and Citadel will look for good prices on the albums you play most but don’t own on vinyl.<br><a class="btn btn--go" href="/settings#spotify/services">Set up Discogs</a></div>`);
   const retry = label => buy.running ? `<span class="meta"><span class="spin"></span> Checking prices…</span>`
     : `<button class="btn btn--go" type="button" data-mu-brefresh>${ico('refresh')}<span class="bl">${label}</span></button>`;
   if (!buy.priced_at) return card(`<div class="mu-empty">${ico('bag')}<b>${buy.error && !buy.running ? 'Couldn’t check prices' : 'Checking prices…'}</b>${esc(buy.error && !buy.running ? buy.error : 'The first run looks up each album on Discogs — it takes about ten minutes. This page fills in when it’s done.')}
-    ${buy.error && !buy.running ? `<br>${retry('Try again')} <a class="btn" href="/settings#listen">Settings</a>` : ''}</div>`);
+    ${buy.error && !buy.running ? `<br>${retry('Try again')} <a class="btn" href="/settings#spotify/services">Settings</a>` : ''}</div>`);
   const deal = a => a.original.best || a.coloured.best;
   const hidden = buy.hidden || [];
   if (buyShow === 'hidden' && !hidden.length) buyShow = 'deals';
@@ -645,10 +645,10 @@ function renderBar() {
   if (!pl) { el.innerHTML = ''; return; }
   if (!pl.ready || !pl.active) {
     el.classList.add('mu-bar--msg');
-    const msg = !pl.ready ? `<span><b>${esc(pl.why || 'Spotify isn’t connected')}.</b> Set it up in Settings → Music page.</span>`
+    const msg = !pl.ready ? `<span><b>${esc(pl.why || 'Spotify isn’t connected')}.</b> Set it up in Settings → Spotify &amp; playlists.</span>`
       : pl.resting_until ? `<span>${esc(pl.error)}.</span>`
       : pl.error ? `<span><b>Spotify:</b> ${esc(pl.error)}</span>` : '<span><b>Nothing playing.</b> Start something here, or open Spotify on this PC.</span>';
-    el.innerHTML = `<div class="off">${ico('desk')}${msg}</div><div class="acts">${!pl.ready ? '<a class="btn btn--go" href="/settings#listen">Settings</a>'
+    el.innerHTML = `<div class="off">${ico('desk')}${msg}</div><div class="acts">${!pl.ready ? '<a class="btn btn--go" href="/settings#spotify/connect">Settings</a>'
       : pl.resting_until ? '' : `<span class="dev"><button class="btn dev__btn" type="button" data-mu-devices>${ico('phone')}<span>Devices</span></button>${devMenuHtml()}</span><button class="btn btn--solid" type="button" data-mu-open>${ico('play')}Open Spotify</button>`}${sizer()}</div>`;
     return;
   }

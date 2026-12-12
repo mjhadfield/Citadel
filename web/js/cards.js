@@ -597,7 +597,7 @@ export const cards = [
   { id: 'diary', area: 'diary', label: 'Calendar', flush: true, render: diary,
     filters: [{ label: 'Next 7 days', value: '7' }, { label: 'Next 14 days', value: '14' }, { label: 'Next 30 days', value: '30' }, { label: 'Next 60 days', value: '60' }], defaultFilter: '14', phoneFilter: '30' },
   { id: 'remote', area: 'remote', label: 'Remote Access', render: remote,
-    headerAction: { icon: 'plus', label: 'Add a device', href: '/settings?add=remote#remote' } },
+    headerAction: { icon: 'plus', label: 'Add a device', href: '/settings?add=remote#workspace/remote' } },
   content.releases,
   content.vinyl,
   content.radar,

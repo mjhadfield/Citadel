@@ -101,6 +101,7 @@ def test_a_widgets_default_schedule_and_valid_overrides():
         assert schedule_of(w, {"probe": bad}) == {"mode": "daily", "at": "04:00"}, bad      # a bad override never takes effect: the default holds
     assert describe({"mode": "daily", "at": "04:00"}) == "daily at 04:00" and describe({"mode": "every", "seconds": 10800}) == "every 3 h"
     assert describe({"mode": "every", "seconds": 1800}) == "every 30 min" and describe({"mode": "every", "seconds": 30}) == "every 30 s"
+    assert describe({"mode": "every", "seconds": 86400}) == "every 1 day" and describe({"mode": "every", "seconds": 7 * 86400}) == "every 7 days"
 
 
 def test_what_is_due_comes_from_the_record_not_from_the_clock_at_start_up():
@@ -420,10 +421,24 @@ def test_the_daily_check_ignores_jobs_that_are_not_set_up(tmp_path, monkeypatch)
 
 def test_the_maintenance_jobs_run_on_the_scheduler_at_night_and_are_not_data_widgets():
     jobs = maintenance.jobs()
-    assert {j.id: j.daily_at for j in jobs.values()} == {"maint-backup": "02:30", "maint-tidy": "02:45", "maint-check": "06:00", "maint-phoenix": None}
+    assert {j.id: j.daily_at for j in jobs.values()} == {"maint-backup": "02:30", "maint-tidy": "02:45", "maint-check": "06:00", "maint-phoenix": None, "maint-artists": None}
     from app.widgets import discover
     assert not (set(jobs) & set(discover()))                                                                   # they never appear as dashboard cards
     assert all(j.kind == "maintenance" and j.local for j in jobs.values())
+
+
+def test_weekly_artist_sync_job_resyncs_from_music_companion(tmp_path, monkeypatch):
+    from tests.test_content import make_music_db
+    job = maintenance.jobs()["maint-artists"]
+    assert job.interval == 7 * 86400 and not job.configured({})
+    mdb = tmp_path / "music.sqlite"
+    make_music_db(mdb)
+    monkeypatch.setattr(config, "MUSIC_DB", mdb)
+    assert job.configured({})
+    res = run(job.fetch({}))
+    assert res == {"found": 4, "added": 4, "updated": 0}
+    assert job.summarise(res) == "4 new, 0 updated (4 checked)"
+    assert len(content.list_artists()) == 4
 
 
 def test_the_data_syncs_are_daily_and_staggered_and_the_local_ones_are_marked():

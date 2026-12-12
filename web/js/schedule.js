@@ -255,7 +255,7 @@ function linkLabel(ev) {
   if (ev.kind === 'diary' || ev.layer === 'diary' || ev.layer?.startsWith?.('cal:')) return 'Open in Google Calendar';
   if (ev.layer === 'gigs') return 'Tickets';
   if (ev.layer === 'onsale') return 'Ticketmaster';
-  if (ev.layer === 'releases') return 'MusicBrainz';
+  if (ev.layer === 'releases') return ev.meta?.source === 'wikipedia' ? 'Wikipedia' : 'MusicBrainz';
   if (ev.layer === 'vinyl') return 'Shop page';
   return 'Open link';
 }
@@ -341,9 +341,9 @@ function renderBanners() {
     parts.push(`<p class="sch-banner sch-banner--warn">${ico('alert')}<span>${esc(loadError)}</span></p>`);
   }
   if (data?.google_expired) {
-    parts.push(`<div class="sch-banner sch-banner--warn">${ico('alert')}<span>Google Calendar sign-in has expired — reconnect to resume syncing.</span><a class="btn sch-banner__act" href="/settings#widgets">Open Settings</a></div>`);
+    parts.push(`<div class="sch-banner sch-banner--warn">${ico('alert')}<span>Google Calendar sign-in has expired — reconnect to resume syncing.</span><a class="btn sch-banner__act" href="/settings#calendar/google">Open Settings</a></div>`);
   } else if (data && !data.diary_configured) {
-    parts.push(`<div class="sch-banner">${ico('cal')}<span>Connect Google Calendar (or add an iCal feed) in Settings to see personal events alongside gigs, releases, F1 and bins.</span><a class="btn sch-banner__act" href="/settings#widgets">Connect Calendar</a></div>`);
+    parts.push(`<div class="sch-banner">${ico('cal')}<span>Connect Google Calendar (or add an iCal feed) in Settings to see personal events alongside gigs, releases, F1 and bins.</span><a class="btn sch-banner__act" href="/settings#calendar/google">Connect Calendar</a></div>`);
   }
   return parts.join('');
 }

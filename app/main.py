@@ -56,7 +56,7 @@ for _noisy in ("httpx", "httpcore"):
 # context, not just its initial src.
 # 'self' in frame-src and frame-ancestors: the dashboard frames its own Settings page (the Settings view); no other site
 # may frame Citadel.
-CSP = ("default-src 'self'; img-src 'self' data: https://cdn.shopify.com https://imagescdn.juno.co.uk https://static.wixstatic.com https://coverartarchive.org https://archive.org https://*.archive.org https://i.scdn.co "
+CSP = ("default-src 'self'; img-src 'self' data: https://cdn.shopify.com https://imagescdn.juno.co.uk https://static.wixstatic.com https://www.svartrecords.com https://www.plastichead.com https://coverartarchive.org https://archive.org https://*.archive.org https://i.scdn.co "
        "https://ichef.bbci.co.uk https://i.guim.co.uk https://e3.365dm.com https://cdn.arstechnica.net https://www.newscientist.com https://www.quantamagazine.org https://www.sciencenews.org https://knowablemagazine.org https://th-thumbnailer.cdn-si-edu.com; "
        "style-src 'self' 'unsafe-inline'; script-src 'self'; "
        "connect-src 'self'; font-src 'self'; frame-src 'self' http://192.168.0.70:8096 http://192.168.0.66:8642 http://192.168.0.66:8643 http://192.168.0.66:8644 http://192.168.0.66:7011 http://192.168.0.66:8670 http://192.168.0.66:8710 http://192.168.0.66:8720 http://127.0.0.1:8720 http://localhost:8720 http://192.168.0.66:8730 http://127.0.0.1:8730 http://localhost:8730 http://192.168.0.66:8740 http://127.0.0.1:8740 http://localhost:8740 https://192.168.0.66:8741 http://100.127.118.96:8740 https://100.127.118.96:8741 http://192.168.0.66:8750 http://127.0.0.1:8750 http://localhost:8750 http://100.127.118.96:8750 http://192.168.0.79 http://192.168.0.79:8123 https://192.168.0.66:8661; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
@@ -116,6 +116,8 @@ async def lifespan(app: FastAPI):
             notify.widget(wid)
         elif wid == buying.id:
             music_store.changed("buying")              # the Music page re-reads its prices
+        elif wid == "maint-artists":
+            notify.config()
 
     scheduler = Scheduler({**widgets, **maintenance.jobs(), scrobbles.id: scrobbles, buying.id: buying, discovering.id: discovering, bin_job.id: bin_job}, on_update)
     mon = monitor.Monitor()

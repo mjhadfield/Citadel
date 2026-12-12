@@ -253,7 +253,7 @@ function sectionHtml(d) {
   const others = d.personal && !d.everything && d.others ? `<p class="nw-note">${d.others} more ${d.others === 1 ? 'story' : 'stories'} about artists you don’t play · <a href="#news" data-nw-everything="1">show everything</a></p>` : '';
   const held = d.hidden.length ? `<details class="nw-held"><summary>${d.hidden.length} held back for you <span class="dim">— stories like ones you gave a 👎</span></summary>
       <ul class="rows st-list">${d.hidden.map(it => storyRow(it, { summary: true, reason: it.reason })).join('')}</ul></details>` : '';
-  const muted = d.muted ? `<p class="nw-note">${d.muted} more hidden by your “Never show” rules · <a href="/settings#news">manage</a></p>` : '';
+  const muted = d.muted ? `<p class="nw-note">${d.muted} more hidden by your “Never show” rules · <a href="/settings#news/learning">manage</a></p>` : '';
   return `<section class="card nw-sec"><div class="card__in"><div class="card__head"><span class="hud">${esc(d.name)} · latest</span>
       <span class="meta">${stories.length < d.total ? `top ${stories.length} of ${d.total}` : `${stories.length} stories`}</span></div>${tools}
       ${stories.length ? `<ul class="rows st-list">${stories.map(it => storyRow(it, { summary: true })).join('')}</ul>` : empty(ICONS[d.id] || 'news', 'Nothing here', (isMusic || d.personal) && (musicUi.band || musicUi.vinyl) ? 'Nothing matches those filters.' : d.personal && !d.everything ? 'No news about your artists in the latest window.' : 'No stories in the latest window.')}

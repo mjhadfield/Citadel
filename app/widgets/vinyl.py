@@ -37,7 +37,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 from uuid import uuid4
 
@@ -60,11 +60,14 @@ DEFAULT_SHOPS = [   # checked against the live stores; order = priority when the
     {"id": "juno", "name": "Juno", "url": "https://www.juno.co.uk", "kind": "juno", "collection": "metal,rock,punk-hardcore", "enabled": True},   # GBP; HTML listing, not Shopify. Behind a Cloudflare browser challenge since late Oct 2026: see COOL_OFF
     {"id": "nesi-media", "name": "Nesi Media", "url": "https://www.nesimedia.com", "kind": "wix", "collection": "", "enabled": True},   # HKD; Hong Kong label (licensed variants); Wix, whole shop — not just pre-orders
     {"id": "metal-injection", "name": "Metal Injection", "url": "https://store.metalinjection.net", "collection": "preorders", "enabled": True},   # USD; US shop with its own exclusive pressings, reasonable international shipping
+    {"id": "backstage-rock-shop", "name": "Backstage Rock Shop", "url": "https://www.backstagerockshop.com", "collection": "children-of-bodom", "enabled": True},   # EUR; Finnish official band store (Shopify; artist in vendor)
+    {"id": "svart-records", "name": "Svart Records", "url": "https://www.svartrecords.com", "kind": "svart", "collection": "", "enabled": True},   # EUR; Finnish label/store (EU shop, not AWS-WAF Ochre)
+    {"id": "plastic-head", "name": "Plastic Head", "url": "https://www.plastichead.com", "kind": "plastichead", "collection": "", "enabled": True},   # GBP; UK metal specialist pre-orders
     {"id": "nuclear-blast-us", "name": "Nuclear Blast (US)", "url": "https://shop.nuclearblast.com", "collection": "pre-order", "enabled": False},   # mostly the EU catalogue again
 ]
 JUNO_EVERY_HOURS = 24            # a full Juno pass is ~100 polite page requests, so it runs at most this often
 JUNO_MAX_PAGES = 60              # per section (50 records a page)
-IMAGE_HOSTS = {"cdn.shopify.com", "imagescdn.juno.co.uk", "static.wixstatic.com"}      # artwork is only ever loaded from these (the page's CSP allows just them)
+IMAGE_HOSTS = {"cdn.shopify.com", "imagescdn.juno.co.uk", "static.wixstatic.com", "www.svartrecords.com", "www.plastichead.com"}      # artwork is only ever loaded from these (the page's CSP allows just them)
 SYMBOLS = {"USD": "$", "GBP": "£", "EUR": "€", "CAD": "CA$", "AUD": "A$", "HKD": "HK$"}
 VINYL_RE = re.compile(r'vinyl|\bLPs?\b|\b\dx?LP\b|\b12"|\b10"|\b7"|picture ?disc', re.I)
 NOT_MUSIC_RE = re.compile(r"\b(?:t-?shirts?|hoodies?|sweatshirts?|longsleeves?|jackets?|posters?|patch(?:es)?|flags?|slipmats?|beanies?|caps?|totes?|mugs?|pins?|stickers?|puzzles?|books?|blankets?|dresses|shorts|socks)\b", re.I)
@@ -194,11 +197,15 @@ def cluster_albums(albums: list[str]) -> dict[str, str]:
 
 def match_artist(p: dict[str, Any], followed: dict[str, str]) -> str | None:
     """The followed artist this product is by, or None. Matching is by the artist part of the title (whole names only,
-    so 'The Ghost Inside' is not 'Ghost'), including split releases ('A / B'); tags are a careful fallback."""
+    so 'The Ghost Inside' is not 'Ghost'), including split releases ('A / B'); vendor and tags are fallbacks."""
     artist_part = p.get("_artist") or parse_title(p.get("title", ""))[0]
     for cand in [artist_part, *SPLITTERS.split(artist_part)]:
         if (k := key(cand)) and k in followed:
             return followed[k]
+    if vendor := str(p.get("vendor") or "").strip():
+        for cand in [vendor, *SPLITTERS.split(vendor)]:
+            if (k := key(cand)) and k in followed:
+                return followed[k]
     tags = p.get("tags") or []
     tags = tags if isinstance(tags, list) else str(tags).split(",")
     for t in tags:
@@ -323,11 +330,21 @@ def product_url(shop: dict[str, Any], p: dict[str, Any]) -> str:
     return p.get("_url") or f"{shop['url'].rstrip('/')}/products/{p['handle']}"
 
 
+def _split_comma_edition(title: str) -> tuple[str, str]:
+    """Split 'Album Title, Black 2LP Vinyl' into ('Album Title', 'Black 2LP Vinyl') when the tail is a vinyl/edition note."""
+    t = title.strip()
+    if ", " in t:
+        head, tail = t.rsplit(", ", 1)
+        if head.strip() and (VINYL_RE.search(tail) or FORMAT_WORD.search(tail) or EDITION_CUT.search(" " + tail)):
+            return head.strip(), tail.strip()
+    return t, ""
+
+
 def build_items(products: list[dict[str, Any]], shop: dict[str, Any], followed: dict[str, str], *, currency: str, today: date) -> list[dict[str, Any]]:
     """Store products -> one item per (artist, album): vinyl only, on pre-order, by someone you follow, still available."""
-    # a pre-order collection means everything in it is a pre-order; Juno is read from its pre-order pages; a Wix shop is
-    # watched whole (anything by a followed artist that's for sale, in stock or on pre-order)
-    need_flag = shop.get("kind") not in ("juno", "wix") and not shop.get("collection")
+    # a pre-order collection means everything in it is a pre-order; Juno/Svart/Plastic Head read pre-order pages;
+    # a Wix shop is watched whole (anything by a followed artist that's for sale, in stock or on pre-order)
+    need_flag = (shop.get("kind") or "shopify") == "shopify" and not shop.get("collection")
     matched: list[tuple[str, str, dict[str, Any]]] = []
     for p in products:
         if not is_vinyl(p) or (need_flag and not has_preorder_flag(p)):
@@ -336,7 +353,16 @@ def build_items(products: list[dict[str, Any]], shop: dict[str, Any], followed: 
             continue                                     # sold out — of the vinyl edition specifically; a CD reprint being in stock doesn't count
         artist = match_artist(p, followed)
         if artist:
-            matched.append((artist, p.get("_album") or parse_title(p["title"])[1] or PREORDER_SUFFIX.sub("", p["title"]), p))
+            raw_title = p.get("_album")
+            if not raw_title:
+                parsed_artist, parsed_album = parse_title(p["title"])
+                if parsed_album and any(key(c) == key(artist) for c in [parsed_artist, *SPLITTERS.split(parsed_artist)]):
+                    raw_title = parsed_album
+                else:
+                    raw_title, comma_ed = _split_comma_edition(PREORDER_SUFFIX.sub("", p["title"]))
+                    if comma_ed and not p.get("_edition"):
+                        p = {**p, "_edition": comma_ed}
+            matched.append((artist, raw_title or PREORDER_SUFFIX.sub("", p["title"]), p))
 
     cores: dict[str, dict[str, str]] = {}
     for artist in {a for a, _, _ in matched}:
@@ -560,6 +586,192 @@ async def fetch_wix(client: httpx.AsyncClient, shop: dict[str, Any], followed: d
     return out
 
 
+# ---- Svart Records (EU storefront HTML) ------------------------------------------------------------------------------
+
+SVART_EVERY_HOURS = 24
+SVART_DATE_RE = re.compile(r"release\s+date\s+([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?", re.I)
+SVART_PRICE_RE = re.compile(r"(\d+)[,.](\d{2})\s*€")
+SVART_NON_VINYL_RE = re.compile(r"\b(?:cd|cassette|tape|dvd|blu-?ray)\b", re.I)
+SVART_NON_VINYL_HREF_RE = re.compile(r"-(?:cd|mc|cassette|dvd|shirt|t-shirt|hoodie|book)/", re.I)
+
+
+def svart_date(text: str, today: date) -> str | None:
+    """'Pre-order item - release date April 2, 2027' or '… March 25' -> ISO date."""
+    m = SVART_DATE_RE.search(text or "")
+    if not m or not (month := FULL_MONTHS.get(m.group(1).lower())):
+        return None
+    day = int(m.group(2))
+    if m.group(3):
+        return _plausible(int(m.group(3)), month, day, today)
+    try:
+        candidate = date(today.year, month, day)
+    except ValueError:
+        return None
+    year = today.year if candidate >= today - timedelta(days=14) else today.year + 1
+    return _plausible(year, month, day, today)
+
+
+def parse_svart_page(html_text: str, today: date) -> tuple[list[dict[str, Any]], int]:
+    """Svart /en/ storefront HTML -> (pre-order vinyl products, total cards seen)."""
+    soup = BeautifulSoup(html_text, "lxml")
+    cards = soup.select("div.product_container_inner")
+    out = []
+    for card in cards:
+        a = card.select_one('a[href*="/product/"]')
+        fmt_el = card.select_one("p.product_container_format")
+        name_el = card.select_one("p.product_container_name")
+        price_el = card.select_one(".price")
+        if not (a and fmt_el and name_el and price_el):
+            continue
+        fmt_lines = [ln.strip() for ln in fmt_el.get_text("\n", strip=True).splitlines() if ln.strip()]
+        fmt_text = " ".join(fmt_lines)
+        if "pre-order" not in fmt_text.lower():
+            continue
+        href = (a.get("href") or "").strip()
+        name = re.sub(r"\s+", " ", name_el.get_text(" ", strip=True)).strip()
+        if NOT_MUSIC_RE.search(name) or SVART_NON_VINYL_HREF_RE.search(href):
+            continue
+        if SVART_NON_VINYL_RE.search(name) and not VINYL_RE.search(name):
+            continue
+        price = SVART_PRICE_RE.search(price_el.get_text(" ", strip=True))
+        if not price:
+            continue
+        parsed_artist, parsed_album = parse_title(name)
+        artist = fmt_lines[0] if fmt_lines else parsed_artist
+        album = parsed_album if (parsed_album and key(parsed_artist) == key(artist)) else name
+        img_el = card.select_one(".product_container_image img")
+        raw_img = ((img_el.get("data-src") or img_el.get("src") or "").strip()) if img_el else ""
+        img = "" if (not raw_img or "kuvatulossa" in raw_img) else urljoin("https://www.svartrecords.com", raw_img)
+        full_url = urljoin("https://www.svartrecords.com", href)
+        out.append({
+            "id": full_url, "_artist": artist, "_album": album, "_edition": "Vinyl",
+            "title": name, "product_type": "Vinyl", "tags": [], "_label": "Svart Records",
+            "variants": [{"price": f"{price.group(1)}.{price.group(2)}", "available": True}],
+            "_currency": "EUR", "_date": svart_date(fmt_text, today), "_url": full_url,
+            "images": [{"src": img}] if img else [],
+        })
+    return out, len(cards)
+
+
+async def fetch_svart(client: httpx.AsyncClient, shop: dict[str, Any], *, today: date) -> list[dict[str, Any]]:
+    """Read Svart's English storefront once, obeying robots.txt."""
+    base = shop["url"].rstrip("/")
+    robots, _ = await read_robots(client, base)
+    url = f"{base}/en/"
+    if not robots.can_fetch(USER_AGENT, url):
+        raise Blocked(f"robots.txt doesn't allow {url}")
+    resp = await client.get(url)
+    resp.raise_for_status()
+    products, total = parse_svart_page(resp.text, today)
+    if total == 0:
+        raise RuntimeError("Svart Records' page had no readable records — has its layout changed?")
+    return products
+
+
+# ---- Plastic Head (ASP.NET pre-order listing) ------------------------------------------------------------------------
+
+PLASTICHEAD_EVERY_HOURS = 24
+PLASTICHEAD_MAX_PAGES = 3
+PLASTICHEAD_DELAY = 2.0
+
+
+def parse_plastichead_page(html_text: str) -> tuple[list[dict[str, Any]], int]:
+    """One Plastic Head /music/pre-orders page -> (products in build_items shape, total pages)."""
+    soup = BeautifulSoup(html_text, "lxml")
+    total_el = soup.select_one("#ctl00_ContentPlaceHolder1_lblTotalPages")
+    try:
+        total_pages = max(1, int(total_el.get_text(strip=True))) if total_el else 1
+    except ValueError:
+        total_pages = 1
+    out = []
+    for item in soup.select("div.cat-item"):
+        art_el = item.select_one(".artist")
+        ttl_el = item.select_one(".title")
+        fmt_el = item.select_one(".format")
+        lbl_el = item.select_one(".supplier")
+        prc_el = item.select_one(".price .amount")
+        lnk_el = item.select_one(".cat-link a[href]") or item.select_one("a[href]")
+        if not (art_el and ttl_el and prc_el and lnk_el):
+            continue
+        artist = re.sub(r"\s+", " ", art_el.get_text(" ", strip=True)).strip()
+        album = re.sub(r"\s+", " ", ttl_el.get_text(" ", strip=True)).strip()
+        price = JUNO_PRICE_RE.search(prc_el.get_text(" ", strip=True))
+        if not (artist and album and price):
+            continue
+        fmt = re.sub(r"\s+", " ", fmt_el.get_text(" ", strip=True)).strip() if fmt_el else ""
+        label = re.sub(r"\s+", " ", lbl_el.get_text(" ", strip=True)).strip(" ()") if lbl_el else ""
+        href = (lnk_el.get("href") or "").strip()
+        full_url = urljoin("https://www.plastichead.com", href)
+        img_el = item.select_one(".cat-image img[src]")
+        raw_img = (img_el.get("src") or "").strip() if img_el else ""
+        img = urljoin("https://www.plastichead.com", raw_img) if raw_img else ""
+        out.append({
+            "id": full_url, "_artist": artist, "_album": album, "_edition": fmt or "Vinyl",
+            "title": f"{artist} - {album}", "product_type": fmt, "tags": [], "_label": label,
+            "variants": [{"price": price.group(2), "available": True}],
+            "_currency": {"£": "GBP", "$": "USD", "€": "EUR"}[price.group(1)],
+            "_url": full_url, "images": [{"src": img}] if img else [],
+        })
+    return out, total_pages
+
+
+def _ph_form_data(soup: BeautifulSoup) -> dict[str, str]:
+    form = soup.select_one("form") or soup
+    data: dict[str, str] = {}
+    for el in form.select("input[name], select[name], textarea[name]"):
+        t = (el.get("type") or "").lower()
+        if t in ("submit", "button", "image", "reset"):
+            continue
+        if t in ("checkbox", "radio") and not el.has_attr("checked"):
+            continue
+        if el.name == "select":
+            sel = el.select_one("option[selected]") or el.select_one("option")
+            data[el["name"]] = sel.get("value", "") if sel else ""
+        else:
+            data[el["name"]] = el.get("value", "")
+    data["ctl00$newsearch"] = "false"
+    return data
+
+
+async def fetch_plastichead(client: httpx.AsyncClient, shop: dict[str, Any], *, max_pages: int = PLASTICHEAD_MAX_PAGES, sleep=None) -> list[dict[str, Any]]:
+    """Read Plastic Head's newest pre-orders (LATEST sort, up to `max_pages` pages), politely."""
+    base = shop["url"].rstrip("/")
+    robots, _ = await read_robots(client, base)
+    url = f"{base}/music/pre-orders"
+    if not robots.can_fetch(USER_AGENT, url):
+        raise Blocked(f"robots.txt doesn't allow {url}")
+    delay = max(float(robots.crawl_delay(USER_AGENT) or 0), PLASTICHEAD_DELAY)
+    r0 = await client.get(url)
+    r0.raise_for_status()
+    soup = BeautifulSoup(r0.text, "lxml")
+    data = _ph_form_data(soup)
+    data["ctl00$ContentPlaceHolder1$DropDownListSort"] = "LATEST"
+    data["ctl00$ContentPlaceHolder1$butPage1"] = "1"
+    await (sleep or asyncio.sleep)(delay)
+    r1 = await client.post(url, data=data, headers={"Referer": url})
+    r1.raise_for_status()
+    prev_html = r1.text
+    found, total_pages = parse_plastichead_page(prev_html)
+    if not found:
+        raise RuntimeError("Plastic Head's pre-order page had no readable records — has its layout changed?")
+    seen: dict[str, dict[str, Any]] = {p["id"]: p for p in found}
+    for _page in range(2, min(total_pages, max_pages) + 1):
+        soup = BeautifulSoup(prev_html, "lxml")
+        data = _ph_form_data(soup)
+        data["ctl00$ContentPlaceHolder1$DropDownListSort"] = "LATEST"
+        data["ctl00$ContentPlaceHolder1$butNextPageTop"] = "NEXT PAGE"
+        await (sleep or asyncio.sleep)(delay)
+        rp = await client.post(url, data=data, headers={"Referer": url})
+        rp.raise_for_status()
+        prev_html = rp.text
+        page_items, _ = parse_plastichead_page(prev_html)
+        if not page_items:
+            break
+        for p in page_items:
+            seen.setdefault(p["id"], p)
+    return list(seen.values())
+
+
 # ---- politeness shared by every store type --------------------------------------------------------------------------
 
 # From 26 Oct 2026 Shopify's Cloudflare edge began 429-throttling `/products.json` outright (`local_rate_limited`), and
@@ -764,6 +976,28 @@ async def check_shop(url: str, collection: str, kind: str = "shopify") -> dict[s
             vinyl = [p for p in products if is_vinyl(p)]
             return {"ok": True, "products": len(products), "vinyl_preorders": len(vinyl), "currency": "GBP", "sample": [p["title"][:70] for p in vinyl[:4]],
                     "note": f"{last} pages in “{section}” (about {last * 5 // 60 + 1} min at the pace Juno asks for); each section is read slowly, and only once a day."}
+        if kind == "svart":
+            try:
+                r = await client.get(f"{url.rstrip('/')}/en/")
+                r.raise_for_status()
+                products, total = parse_svart_page(r.text, datetime.now(config.TZ).date())
+            except httpx.HTTPError as exc:
+                return {"ok": False, "error": f"Couldn't read Svart Records ({type(exc).__name__})."}
+            vinyl = [p for p in products if is_vinyl(p)]
+            return {"ok": bool(total), "products": total, "vinyl_preorders": len(vinyl), "currency": "EUR", "sample": [p["title"][:70] for p in vinyl[:4]],
+                    "note": "Checked once a day from Svart's EU storefront.",
+                    **({} if total else {"error": "That page listed no products."})}
+        if kind == "plastichead":
+            try:
+                r = await client.get(f"{url.rstrip('/')}/music/pre-orders")
+                r.raise_for_status()
+                products, total_pages = parse_plastichead_page(r.text)
+            except httpx.HTTPError as exc:
+                return {"ok": False, "error": f"Couldn't read Plastic Head's pre-orders ({type(exc).__name__})."}
+            vinyl = [p for p in products if is_vinyl(p)]
+            return {"ok": bool(products), "products": len(products), "vinyl_preorders": len(vinyl), "currency": "GBP", "sample": [p["title"][:70] for p in vinyl[:4]],
+                    "note": f"{total_pages} pages available; newest {PLASTICHEAD_MAX_PAGES} pages read once a day.",
+                    **({} if products else {"error": "That page listed no pre-orders."})}
         try:
             products, currency, _ = await fetch_shopify_atom(client, shop, use_robots_cache=True)
         except Blocked:
@@ -823,7 +1057,7 @@ class VinylWidget(Widget):
             for s in shops:
                 name, url, coll = str(s.get("name", "")).strip()[:40], str(s.get("url", "")).strip(), str(s.get("collection", "")).strip()
                 kind = s.get("kind") or "shopify"
-                if kind not in ("shopify", "juno", "wix"):
+                if kind not in ("shopify", "juno", "wix", "svart", "plastichead"):
                     raise ValueError("unknown store type")
                 if not name:
                     raise ValueError("every store needs a name")
@@ -835,6 +1069,14 @@ class VinylWidget(Widget):
                     if not sections or len(sections) > 8 or not all(JUNO_SECTION_RE.fullmatch(x) for x in sections):
                         raise ValueError("Juno sections are genre names from its address, e.g. metal,rock,punk-hardcore")
                     coll = ",".join(sections)
+                elif kind == "svart":
+                    if not (urlparse(url).hostname or "").endswith("svartrecords.com"):
+                        raise ValueError("a Svart Records store must be on svartrecords.com")
+                    coll = ""
+                elif kind == "plastichead":
+                    if not (urlparse(url).hostname or "").endswith("plastichead.com"):
+                        raise ValueError("a Plastic Head store must be on plastichead.com")
+                    coll = ""
                 elif kind == "wix":
                     coll = ""                                     # a Wix shop is watched whole
                 elif coll and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,80}", coll):
@@ -878,9 +1120,10 @@ class VinylWidget(Widget):
                     if seen.get("sig") == shop["collection"] and now - seen.get("at", 0) < JUNO_EVERY_HOURS * 3600:
                         ok += 1                                   # read recently: keep what we have, don't crawl again yet
                         continue
-                elif kind == "wix":
+                elif kind in ("wix", "svart", "plastichead"):
                     seen = crawled.get(shop["id"]) or {}
-                    if not settings.get("_forced") and now - seen.get("at", 0) < WIX_EVERY_HOURS * 3600:
+                    every = {"wix": WIX_EVERY_HOURS, "svart": SVART_EVERY_HOURS, "plastichead": PLASTICHEAD_EVERY_HOURS}[kind]
+                    if not settings.get("_forced") and now - seen.get("at", 0) < every * 3600:
                         ok += 1                                   # read within the last 24 h: keep what we have
                         continue
                 if kind == "shopify" and had_shopify:
@@ -899,6 +1142,12 @@ class VinylWidget(Widget):
                     elif kind == "wix":
                         products = await fetch_wix(client, shop, followed)
                         currency = next((p["_currency"] for p in products if p.get("_currency")), "")
+                    elif kind == "svart":
+                        products = await fetch_svart(client, shop, today=today)
+                        currency, complete = "EUR", False
+                    elif kind == "plastichead":
+                        products = await fetch_plastichead(client, shop)
+                        currency, complete = "GBP", False
                     else:
                         products, currency, complete = await fetch_shopify_atom(client, shop)
                         if not products:                          # a store that suddenly lists nothing: renamed collection? keep what we have
@@ -909,11 +1158,11 @@ class VinylWidget(Widget):
                     content.upsert_items("vinyl", shop["id"], items, baseline=not content.has_source("vinyl", shop["id"]))
                     if complete:
                         content.drop_missing("vinyl", shop["id"], {i["external_id"] for i in items})   # only after a full, non-truncated look
-                    elif kind == "shopify":
+                    elif kind in ("shopify", "svart", "plastichead"):
                         prune_expired(shop["id"], today)
                     if rest.pop(shop["id"], None) and was_blocked:
                         log.info("%s is letting the radar read it again", shop["name"])
-                    if kind in ("juno", "wix"):
+                    if kind in ("juno", "wix", "svart", "plastichead"):
                         crawled[shop["id"]] = {"at": int(now), "sig": shop.get("collection", "")}
                     ok += 1
                     found += len(items)

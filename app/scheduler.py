@@ -77,6 +77,9 @@ def describe(sched: dict[str, Any]) -> str:
     if sched["mode"] == "daily":
         return f"daily at {sched['at']}"
     s = sched["seconds"]
+    if s >= 86400 and s % 86400 == 0:
+        d = s // 86400
+        return f"every {d} day" if d == 1 else f"every {d} days"
     return f"every {s // 3600} h" if s % 3600 == 0 else f"every {s // 60} min" if s % 60 == 0 and s >= 120 else f"every {s} s"
 
 

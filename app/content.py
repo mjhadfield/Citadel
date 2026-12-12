@@ -66,12 +66,23 @@ STICKY_META = ("read", "vote", "revealed", "own")
 OWN_META = ("variant", "image", "shop")
 
 
-def upsert_items(kind: str, source: str, items: list[dict[str, Any]], *, baseline: bool) -> int:
+def upsert_items(kind: str, source: str, items: list[dict[str, Any]], *, baseline: bool, inherit_status: bool = False) -> int:
     """Store items. New rows start 'seen' when `baseline` (first look at that artist) else 'new'.
-    Existing rows are refreshed but keep their status (and STICKY_META). Returns how many were newly inserted."""
+    When `inherit_status` is set, a newly inserted item inherits any curation status (`pinned`/`dismissed`/`seen`/`new`)
+    from an existing sibling of the same `kind` and album key in another source, so adding a second source never
+    re-flags or un-dismisses an album already curated. Existing rows are refreshed but keep their status (and STICKY_META).
+    Returns how many were newly inserted."""
     now = int(time.time())
     inserted = 0
+    sibling_status: dict[str, str] = {}
     with db() as con:
+        if inherit_status and items:
+            rank = {"pinned": 4, "dismissed": 3, "seen": 2, "new": 1}
+            for r in con.execute("SELECT artist, title, status FROM feed_items WHERE kind = ? AND source != ? AND status != 'purchased'", (kind, source)):
+                k = _album_key({"artist": r["artist"], "title": r["title"]})
+                prev = sibling_status.get(k)
+                if not prev or rank.get(r["status"], 0) > rank.get(prev, 0):
+                    sibling_status[k] = r["status"]
         for it in items:
             exists = con.execute("SELECT meta FROM feed_items WHERE kind = ? AND source = ? AND external_id = ?", (kind, source, it["external_id"])).fetchone()
             meta = dict(it.get("meta") or {})
@@ -81,6 +92,7 @@ def upsert_items(kind: str, source: str, items: list[dict[str, Any]], *, baselin
                 meta.update({k: old[k] for k in STICKY_META if k in old})
                 if own := old.get("own"):
                     meta.update({k: own[k] for k in OWN_META if k in own})
+            initial_status = sibling_status.get(_album_key(it), "seen" if baseline else "new") if (inherit_status and not exists) else ("seen" if baseline else "new")
             con.execute(
                 "INSERT INTO feed_items (kind, source, external_id, artist, title, subtitle, url, date, meta, status, first_seen, last_seen) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
@@ -88,7 +100,7 @@ def upsert_items(kind: str, source: str, items: list[dict[str, Any]], *, baselin
                 "url = excluded.url, date = CASE WHEN feed_items.date_set = 1 THEN feed_items.date ELSE excluded.date END, "   # a hand-set date wins
                 "meta = excluded.meta, last_seen = excluded.last_seen",
                 (kind, source, it["external_id"], it.get("artist"), it["title"][:300], (it.get("subtitle") or "")[:300], it.get("url"), it.get("date"),
-                 json.dumps(meta), "seen" if baseline else "new", now, now),
+                 json.dumps(meta), initial_status, now, now),
             )
             if own:                                      # the owner's correction of a confirmed pre-order beats the store's listing
                 con.execute("UPDATE feed_items SET artist = ?, title = ?, url = ? WHERE kind = ? AND source = ? AND external_id = ?",
@@ -269,8 +281,8 @@ def list_items(kind: str, *, oldest_first: bool = False, limit: int = 150, dismi
             if k not in best:
                 best[k] = it
                 continue
-            keeper = best[k]                                   # …but it learns what the others know: a release date it lacked, and everywhere else it's sold
-            if not keeper["date"] and it["date"]:
+            keeper = best[k]                                   # …but it learns what the others know: a more specific release date, and everywhere else it's sold
+            if it["date"] and (not keeper["date"] or len(it["date"]) > len(keeper["date"])):
                 keeper["date"] = it["date"]
             shop = it["meta"].get("shop")
             also = keeper["meta"].setdefault("also", [])
@@ -393,10 +405,10 @@ def _ro(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
 
 
-SEED_LIMIT = 200          # how many of your top artists are followed
+SEED_LIMIT = 300          # how many of your top artists are followed
 
 SEED_SQL = """
-SELECT name, mbid, plays, vinyl, gigs, (plays / 50.0 + vinyl * 6 + gigs * 4) AS score FROM (
+SELECT name, mbid, plays, vinyl, gigs, (plays / 50.0 + vinyl * 6 + gigs * 1.0) AS score FROM (
     SELECT a.name AS name, a.mbid AS mbid,
            (SELECT COUNT(*) FROM scrobbles s WHERE s.artist_id = a.id) AS plays,
            (SELECT COUNT(*) FROM vinyl_holdings v JOIN albums al ON al.id = v.album_id WHERE al.artist_id = a.id) AS vinyl,

@@ -248,12 +248,31 @@ class PhoenixBackupJob(Job):
         return " · ".join(parts)
 
 
+class ArtistSyncJob(Job):
+    id = "maint-artists"
+    title = "Followed artists"
+    interval = 7 * 86400
+    daily_at = None
+    min_interval = 3600
+    setup_hint = "Requires Music Companion's database (music.sqlite)"
+
+    def configured(self, settings: dict[str, Any]) -> bool:
+        return config.MUSIC_DB.exists()
+
+    async def fetch(self, settings: dict[str, Any]) -> dict[str, Any]:
+        return await asyncio.to_thread(content.seed_from_music_db, config.MUSIC_DB)
+
+    def summarise(self, data: dict[str, Any] | None) -> str:
+        d = data or {}
+        return f"{d.get('added', 0)} new, {d.get('updated', 0)} updated ({d.get('found', 0)} checked)"
+
+
 _jobs: dict[str, Job] = {}
 
 
 def jobs() -> dict[str, Job]:
     if not _jobs:
-        for j in (BackupJob(), TidyJob(), CheckJob(), PhoenixBackupJob()):
+        for j in (BackupJob(), TidyJob(), CheckJob(), PhoenixBackupJob(), ArtistSyncJob()):
             _jobs[j.id] = j
     return _jobs
 

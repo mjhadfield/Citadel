@@ -50,12 +50,18 @@ def test_schedule_aggregates_all_sources(owner_client, tmp_path, monkeypatch):
          "meta": {"venue": "Pub", "tribute": True, "onsale": "2026-12-05T10:00:00Z"}},
     ], baseline=False)
 
-    # 4. Album release (full date kept, partial date skipped)
+    # 4. Album release (full date kept, partial date skipped, cross-source deduplicated with MB preferred)
     content.upsert_items("release", "musicbrainz", [
         {"external_id": "mb-1", "artist": "Gojira", "title": "New LP", "subtitle": "Album",
          "url": "https://musicbrainz.org/release-group/mb-1", "date": "2026-12-11", "meta": {"type": "Album", "secondary": []}},
         {"external_id": "mb-2", "artist": "Gojira", "title": "TBA", "subtitle": "Album",
          "url": "https://musicbrainz.org/release-group/mb-2", "date": "2026-12", "meta": {"type": "Album", "secondary": []}},
+    ], baseline=False)
+    content.upsert_items("release", "wikipedia", [
+        {"external_id": "wiki:gojira:newlp", "artist": "Gojira", "title": "New LP", "subtitle": "Album",
+         "url": "https://en.wikipedia.org/wiki/New_LP", "date": "2026-12-11", "meta": {"type": "Album", "secondary": []}},
+        {"external_id": "wiki:sabaton:futurelp", "artist": "Sabaton", "title": "Future LP", "subtitle": "Album",
+         "url": "https://en.wikipedia.org/wiki/Future_LP", "date": "2026-12-18", "meta": {"type": "Album", "secondary": []}},
     ], baseline=False)
 
     # 5. Confirmed vinyl pre-order
@@ -124,7 +130,7 @@ def test_schedule_aggregates_all_sources(owner_client, tmp_path, monkeypatch):
         onsales = {e["title"]: e for e in by_layer["onsale"]}
         assert set(onsales) == {"Deftones — 3 presales", "Deftones — Live Nation Presale", "Deftones — Tickets on sale"}
         assert len(onsales["Deftones — 3 presales"]["meta"]["presales"]) == 3
-        assert [e["title"] for e in by_layer["releases"]] == ["Gojira — New LP"]
+        assert [(e["title"], e["meta"]["source"]) for e in by_layer["releases"]] == [("Gojira — New LP", "musicbrainz"), ("Sabaton — Future LP", "wikipedia")]
         assert [e["title"] for e in by_layer["vinyl"]] == ["Tool — Lateralus"]
         assert [e["title"] for e in by_layer["f1"]] == ["Abu Dhabi GP — Race"]
         assert by_layer["f1"][0]["time"] == "13:00"

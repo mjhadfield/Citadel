@@ -17,6 +17,8 @@ REAL_CLIENT = httpx.AsyncClient          # captured once: patching must never wr
 from app import config, content, coverart, db, musicbrainz
 from app.widgets import gigs, news, radar, releases, vinyl
 
+REAL_WIKI_FETCH = releases.fetch_wikipedia_releases
+
 TODAY = "2026-09-21"
 NOW = datetime(2026, 9, 21, 12, tzinfo=config.TZ)
 
@@ -110,9 +112,9 @@ def test_releases_look_a_year_ahead_and_ignore_placeholder_dates_further_out():
     assert releases.earliest("2027") == "2027-01-01" and releases.earliest("2027-03") == "2027-03-01" and releases.earliest("2027-03-09") == "2027-03-09"
 
 
-def test_releases_ask_musicbrainz_only_for_the_wanted_types_inside_the_window():
-    q = releases.search_query("abc-123", "2026-05", "2027-09-21", ["Album", "EP"])
-    assert q == "arid:abc-123 AND primarytype:(album OR ep) AND firstreleasedate:[2026-05 TO 2027-09-21]"
+def test_releases_ask_musicbrainz_via_browse_for_wanted_types():
+    assert releases.browse_params("abc-123", ["Album", "EP"]) == {"artist": "abc-123", "type": "album|ep", "limit": 100}
+    assert releases.browse_params("abc-123", ["Album"], offset=200) == {"artist": "abc-123", "type": "album", "limit": 100, "offset": 200}
 
 
 def test_horizon_is_enforced_when_reading_too_so_shrinking_it_takes_effect_at_once():
@@ -562,7 +564,7 @@ def test_releases_fetch_baselines_then_flags_only_new(monkeypatch):
     settings = {"batch": 30, "lookback_days": 200, "horizon_days": 365, "types": ["Album", "EP", "Single"]}       # cutoff 2026-03: the 2019 release is out
 
     assert run(releases.widget.fetch(settings))["new"] == 2                                          # the album and the EP (the live album is filtered out)
-    assert fake.calls[0][0] == "release-group" and fake.calls[0][1]["query"].startswith("arid:mb-gojira AND primarytype:(album OR ep OR single) AND firstreleasedate:[")
+    assert fake.calls[0] == ("release-group", {"artist": "mb-gojira", "type": "album|ep|single", "limit": 100})
     assert content.list_items("release")["new"] == 0                   # first pass = baseline
     assert checked_at("mb_checked_at") is not None
 
@@ -585,7 +587,7 @@ def test_releases_resolves_a_missing_artist_id_by_exact_name(monkeypatch):
     monkeypatch.setattr(musicbrainz, "client", fake); monkeypatch.setattr(releases.mb, "client", fake)
     run(releases.widget.fetch({"batch": 5, "lookback_days": 90, "horizon_days": 365, "types": ["Album"]}))
     assert content.list_artists()[0]["mbid"] == "mb-ghost"                    # exact name only — not the near miss
-    assert fake.calls[0][0] == "artist" and fake.calls[1][1]["query"].startswith("arid:mb-ghost")
+    assert fake.calls[0][0] == "artist" and fake.calls[1][1] == {"artist": "mb-ghost", "type": "album", "limit": 100}
 
     content.add_artist("Nobody Real")
     fake.responses["artist"] = {"artists": [{"id": "x", "name": "Somebody Else", "score": 100}]}
@@ -801,8 +803,8 @@ def test_a_manual_refresh_never_overlaps_a_running_fetch():
 
 # =============================================================== 200 followed artists, the re-check migration, the CSP
 
-def test_the_top_two_hundred_artists_are_followed_by_default(tmp_path):
-    assert content.SEED_LIMIT == 200 and content.seed_from_music_db.__kwdefaults__["limit"] == 200
+def test_the_top_three_hundred_artists_are_followed_by_default_and_plays_beat_one_off_gigs(tmp_path):
+    assert content.SEED_LIMIT == 300 and content.seed_from_music_db.__kwdefaults__["limit"] == 300
     path = tmp_path / "many.sqlite"
     con = sqlite3.connect(path)
     con.executescript("""CREATE TABLE artists (id INTEGER PRIMARY KEY, name TEXT, mbid TEXT);
@@ -810,10 +812,14 @@ def test_the_top_two_hundred_artists_are_followed_by_default(tmp_path):
       CREATE TABLE albums (id INTEGER PRIMARY KEY, artist_id INTEGER);
       CREATE TABLE vinyl_holdings (id INTEGER PRIMARY KEY, album_id INTEGER, discogs_release_id INTEGER);
       CREATE TABLE setlists (id INTEGER PRIMARY KEY, artist_id INTEGER);""")
-    con.executemany("INSERT INTO artists (id, name) VALUES (?, ?)", [(i, f"Band {i}") for i in range(1, 251)])
-    con.executemany("INSERT INTO scrobbles (artist_id) VALUES (?)", [(i,) for i in range(1, 251) for _ in range(60 + i)])
+    con.executemany("INSERT INTO artists (id, name) VALUES (?, ?)", [(i, f"Band {i}") for i in range(1, 351)])
+    con.executemany("INSERT INTO scrobbles (artist_id) VALUES (?)", [(i,) for i in range(1, 351) for _ in range(60 + i)])
+    con.execute("INSERT INTO artists (id, name) VALUES (900, 'One Gig Support')")
+    con.execute("INSERT INTO setlists (id, artist_id) VALUES (1, 900)")
     con.commit(); con.close()
-    assert content.seed_from_music_db(path)["found"] == 200 and len(content.list_artists()) == 200
+    assert content.seed_from_music_db(path)["found"] == 300 and len(content.list_artists()) == 300
+    by_name = {a["name"]: a for a in content.list_artists()}
+    assert by_name["Band 350"]["weight"] > 4.0 and "One Gig Support" not in by_name     # 410 plays (~8.2) beats 1 gig (1.0)
 
 
 def test_the_recheck_migration_sends_every_artist_back_through_the_new_releases_query():
@@ -829,7 +835,7 @@ def test_the_recheck_migration_sends_every_artist_back_through_the_new_releases_
 def test_artwork_hosts_are_the_only_images_the_csp_lets_through(client):
     csp = client.get("/guest").headers["content-security-policy"]
     img = next(part for part in csp.split(";") if part.strip().startswith("img-src"))
-    assert set(img.split()[1:]) == {"'self'", "data:", "https://cdn.shopify.com", "https://imagescdn.juno.co.uk", "https://static.wixstatic.com", "https://coverartarchive.org", "https://archive.org", "https://*.archive.org",
+    assert set(img.split()[1:]) == {"'self'", "data:", "https://cdn.shopify.com", "https://imagescdn.juno.co.uk", "https://static.wixstatic.com", "https://www.svartrecords.com", "https://www.plastichead.com", "https://coverartarchive.org", "https://archive.org", "https://*.archive.org",
                                      "https://i.scdn.co",                                         # Spotify artwork, for the Music page's player bar
                                      *(f"https://{h}" for h in news.IMAGE_HOSTS)}                # the News page's story pictures — the same list ingest keeps
     assert "script-src 'self'" in [part.strip() for part in csp.split(";")]                    # scripts are still first-party only
@@ -863,12 +869,170 @@ def test_releases_lookback_is_validated_and_defaults_to_a_month():
             releases.widget.merge_settings({}, {"lookback_days": bad})
 
 
-def test_the_musicbrainz_window_starts_a_month_back_to_the_day():
-    q = releases.search_query("abc", "2026-08-21", "2027-09-21", ["Album"])
-    assert q.endswith("firstreleasedate:[2026-08-21 TO 2027-09-21]")
-    rgs = {"release-groups": [{"id": "a", "title": "Edge", "primary-type": "Album", "secondary-types": [], "first-release-date": "2026-08-21"},
-                              {"id": "b", "title": "Just out", "primary-type": "Album", "secondary-types": [], "first-release-date": "2026-08-20"}]}
-    assert [i["title"] for i in releases.parse_release_groups(rgs, "X", cutoff="2026-08-21", horizon="2027-09-21", types=["Album"])] == ["Edge"]
+def test_the_musicbrainz_window_keeps_partial_current_year_dates():
+    rgs = {"release-groups": [
+        {"id": "a", "title": "Edge", "primary-type": "Album", "secondary-types": [], "first-release-date": "2026-08-21"},
+        {"id": "b", "title": "Just out", "primary-type": "Album", "secondary-types": [], "first-release-date": "2026-08-20"},
+        {"id": "c", "title": "Year only", "primary-type": "Album", "secondary-types": [], "first-release-date": "2026"},
+        {"id": "d", "title": "Month only", "primary-type": "Album", "secondary-types": [], "first-release-date": "2026-11"}]}
+    got = [i["title"] for i in releases.parse_release_groups(rgs, "X", cutoff="2026-08-21", horizon="2027-09-21", types=["Album"])]
+    assert got == ["Edge", "Year only", "Month only"]
+
+
+def test_musicbrainz_browse_paginates_up_to_cap(monkeypatch):
+    calls = []
+
+    class PagedMB:
+        async def get(self, path, **params):
+            calls.append((path, params))
+            off = params.get("offset", 0)
+            rgs = [{"id": f"rg-{off + i}", "title": f"Album {off + i}", "primary-type": "Album", "secondary-types": [], "first-release-date": "2027-01-01"} for i in range(100)]
+            return {"release-group-count": 650, "release-groups": rgs}
+
+    monkeypatch.setattr(releases.mb, "client", PagedMB())
+    got = run(releases.fetch_artist_release_groups("mb-x", "Gojira", ["Album"]))
+    assert len(got) == releases.BROWSE_MAX_PAGES * 100
+    assert [c[1].get("offset", 0) for c in calls] == [0, 100, 200, 300, 400]
+
+
+WIKI_LIST_HTML = """
+<h2><span class="mw-headline" id="January">January</span><span class="mw-editsection">[edit]</span></h2>
+<table class="wikitable">
+  <tr><th>Release date</th><th>Artist</th><th>Album</th><th>Genre</th><th>Label</th><th>Ref.</th></tr>
+  <tr><td colspan="6">Go to: January | February</td></tr>
+  <tr><th rowspan="2">January 22</th><td><a href="/wiki/Clutch_(band)">Clutch</a></td><td><i><a href="/wiki/Wasted_Lands">Wasted Lands</a></i></td><td>Rock</td><td>Weathermaker</td><td><sup class="reference">[1]</sup></td></tr>
+  <tr><td>Saxon</td><td><i>Gods of Thunder</i></td><td>Metal</td><td>Silver</td><td></td></tr>
+</table>
+<h2><span class="mw-headline" id="February">February</span></h2>
+<table class="wikitable">
+  <tr><th>Release date</th><th>Artist</th><th>Album</th><th>Genre</th><th>Label</th><th>Ref.</th></tr>
+  <tr><th>February 26</th><td>Slash featuring Myles Kennedy and the Conspirators</td><td><i><a href="/wiki/Flying_Blind_(Slash_album)">Flying Blind</a></i><sup class="reference">[2]</sup></td><td>Hard rock</td><td>Gibson</td><td></td></tr>
+</table>
+<h2><span class="mw-headline" id="March">March</span></h2>
+<table class="wikitable">
+  <tr><th>Release date</th><th>Artist</th><th>Album</th><th>Genre</th><th>Label</th><th>Ref.</th></tr>
+  <tr><th>March 5</th><td>Tesseract</td><td><i>Arc_One: Obscura</i></td><td>Prog metal</td><td>Nuclear Blast</td><td></td></tr>
+  <tr><th>March 19</th><td>The DragonForce</td><td><i><a class="new" href="/w/index.php?title=Red&action=edit&redlink=1">DragonForce</a></i></td><td>Power metal</td><td>Napalm</td><td></td></tr>
+</table>
+<h2><span class="mw-headline" id="Unscheduled_and_TBA">Unscheduled and TBA</span></h2>
+<table class="wikitable">
+  <tr><th>Artist</th><th>Album</th><th>Genre</th><th>Label</th><th>Ref.</th></tr>
+  <tr><td>Ghost</td><td><i>TBA</i></td><td>Metal</td><td>Loma Vista</td><td></td></tr>
+  <tr><td>Gojira</td><td><i>Future Echo</i></td><td>Metal</td><td>Roadrunner</td><td></td></tr>
+</table>
+"""
+
+WIKI_METAL_HTML = """
+<h2><span class="mw-headline" id="February">February</span></h2>
+<table class="wikitable">
+  <tr><th>Day</th><th>Artist</th><th>Album</th></tr>
+  <tr><td>5</td><td>As I Lay Dying</td><td>As I Lay Dying<sup class="reference">[10]</sup></td></tr>
+  <tr><td>12</td><td>Extreme</td><td>Paris Rising (live album)</td></tr>
+  <tr><td>19</td><td>Megadeth</td><td>Rust (reissue)</td></tr>
+  <tr><td>26</td><td>Anthrax</td><td>Old Best (compilation album)</td></tr>
+</table>
+<h2><span class="mw-headline" id="March">March</span></h2>
+<table class="wikitable">
+  <tr><th>Day</th><th>Artist</th><th>Album</th></tr>
+  <tr><td>5</td><td>Tesseract</td><td>Arc_One: Obscura (EP)</td></tr>
+</table>
+"""
+
+
+def test_wikipedia_html_parser_and_cross_page_artist_matching():
+    entries = releases.parse_wikipedia_html(WIKI_LIST_HTML, 2027, "List of 2027 albums")
+    metal_entries = releases.parse_wikipedia_html(WIKI_METAL_HTML, 2027, "2027 in heavy metal music")
+
+    assert any(e["artist"] == "Saxon" and e["date"] == "2027-01-22" and e["url"] == "https://en.wikipedia.org/wiki/List_of_2027_albums#January" for e in entries)
+    assert any(e["artist"] == "Clutch" and e["url"] == "https://en.wikipedia.org/wiki/Wasted_Lands" for e in entries)
+    assert any(e["artist"] == "Gojira" and e["title"] == "Future Echo" and e["date"] == "2027" for e in entries)
+    assert not any(e["artist"] == "Ghost" for e in entries)                                      # 'TBA' album skipped
+    assert not any(e["artist"] == "Megadeth" for e in metal_entries)                             # '(reissue)' skipped
+
+    artists = [{"name": n} for n in ("Clutch", "Slash", "TesseracT", "DragonForce", "As I Lay Dying", "Extreme", "Anthrax", "Gojira")]
+    matched = releases.match_wikipedia_releases(entries + metal_entries, artists, cutoff="2026-11-01", horizon="2027-12-31", types=["Album"])
+    by_artist = {i["artist"]: i for i in matched}
+    assert set(by_artist) == {"Clutch", "Slash", "As I Lay Dying", "DragonForce", "Gojira"}
+    assert by_artist["Slash"]["meta"]["credit"] == "Slash featuring Myles Kennedy and the Conspirators"
+    assert by_artist["DragonForce"]["url"] == "https://en.wikipedia.org/wiki/List_of_2027_albums#March"     # redlink ignored -> section anchor
+    assert "TesseracT" not in by_artist                                                          # '(EP)' from metal page overrides untagged List row
+
+    with_ep = releases.match_wikipedia_releases(entries + metal_entries, artists, cutoff="2026-11-01", horizon="2027-12-31", types=["Album", "EP"], include_extras=True)
+    by_artist_all = {i["artist"]: i for i in with_ep}
+    assert by_artist_all["TesseracT"]["subtitle"] == "EP"
+    assert by_artist_all["Extreme"]["subtitle"] == "Live album"
+    assert by_artist_all["Anthrax"]["subtitle"] == "Compilation"
+
+
+def test_wikipedia_fetcher_handles_split_years_missing_pages_and_freshness_gate(monkeypatch):
+    content.add_artist("Clutch")
+    content.add_artist("Gojira")
+    pages_called = []
+
+    def handler(req):
+        page = req.url.params["page"]
+        pages_called.append(page)
+        if page == "2026 in heavy metal music":
+            return httpx.Response(200, json={"parse": {"text": "<h2><span class='mw-headline' id='December'>December</span></h2><table class='wikitable'><tr><th>Day</th><th>Artist</th><th>Album</th></tr><tr><td>4</td><td>Gojira</td><td>WinterLP</td></tr></table>"}})
+        if page == "List of 2026 albums":
+            return httpx.Response(200, json={"parse": {"text": "<p>Split into half years</p>"}})
+        if page == "List of 2026 albums (July–December)":
+            return httpx.Response(200, json={"parse": {"text": ""}})
+        if page == "2027 in heavy metal music":
+            return httpx.Response(200, json={"error": {"code": "missingtitle"}})
+        if page == "List of 2027 albums":
+            return httpx.Response(200, json={"parse": {"text": WIKI_LIST_HTML}})
+        return httpx.Response(404)
+
+    db.put_settings(releases.WIKI_KEY, {"checked_at": 0})
+    monkeypatch.setattr(releases, "fetch_wikipedia_releases", REAL_WIKI_FETCH)
+    monkeypatch.setattr(releases, "WIKI_GAP", 0)
+    patch_http(monkeypatch, releases, {"https://en.wikipedia.org/": handler})
+    from datetime import date
+    got = run(releases.fetch_wikipedia_releases(date(2026, 11, 3), date(2027, 12, 4), settings={"types": ["Album"], "include_extras": False}, min_age=content.FRESH_SECONDS))
+    assert sorted((i["artist"], i["title"], i["date"]) for i in got) == [
+        ("Clutch", "Wasted Lands", "2027-01-22"),
+        ("Gojira", "Future Echo", "2027"),
+        ("Gojira", "WinterLP", "2026-12-04"),
+    ]
+    assert "List of 2026 albums (July–December)" in pages_called and "List of 2026 albums (January–June)" not in pages_called
+    # Second batch inside min_age skips Wikipedia completely
+    pages_called.clear()
+    assert run(releases.fetch_wikipedia_releases(date(2026, 11, 3), date(2027, 12, 4), settings={"types": ["Album"], "include_extras": False}, min_age=content.FRESH_SECONDS)) is None
+    assert pages_called == []
+
+    # HTTP failure returns None gracefully
+    db.put_settings(releases.WIKI_KEY, {"checked_at": 0})
+    patch_http(monkeypatch, releases, {"https://en.wikipedia.org/": httpx.Response(503)})
+    assert run(releases.fetch_wikipedia_releases(date(2026, 11, 3), date(2027, 12, 4), settings={"types": ["Album"], "include_extras": False}, min_age=content.FRESH_SECONDS)) is None
+
+
+def test_releases_cross_source_dedup_inherits_curation_and_upgrades_partial_date():
+    # 1. Wikipedia discovers the album first; owner pins one and dismisses another
+    content.upsert_items("release", "wikipedia", [
+        {"external_id": "wiki:clutch:wastedlands", "artist": "Clutch", "title": "Wasted Lands", "subtitle": "Album",
+         "url": "https://en.wikipedia.org/wiki/Wasted_Lands", "date": "2027-01-22", "meta": {"type": "Album", "secondary": []}},
+        {"external_id": "wiki:saxon:godsofthunder", "artist": "Saxon", "title": "Gods of Thunder", "subtitle": "Album",
+         "url": "https://en.wikipedia.org/wiki/Gods", "date": "2027-01-22", "meta": {"type": "Album", "secondary": []}},
+    ], baseline=False, inherit_status=True)
+    items_before = {i["artist"]: i for i in content.list_items("release")["items"]}
+    content.set_status(items_before["Clutch"]["id"], "pinned")
+    content.set_status(items_before["Saxon"]["id"], "dismissed")
+
+    # 2. MusicBrainz later adds both (with a partial year-only date for Clutch)
+    content.upsert_items("release", "musicbrainz", [
+        {"external_id": "mb-clutch", "artist": "Clutch", "title": "Wasted Lands", "subtitle": "Album",
+         "url": "https://musicbrainz.org/release-group/mb-clutch", "date": "2027", "meta": {"type": "Album", "secondary": []}},
+        {"external_id": "mb-saxon", "artist": "Saxon", "title": "Gods of Thunder", "subtitle": "Album",
+         "url": "https://musicbrainz.org/release-group/mb-saxon", "date": "2027-01-22", "meta": {"type": "Album", "secondary": []}},
+    ], baseline=False, inherit_status=True)
+
+    view = releases.widget.view(None, releases.widget.defaults, NOW)
+    assert view["new"] == 0                                                                      # neither re-flagged new
+    assert [i["title"] for i in view["items"]] == ["Wasted Lands"]
+    assert view["items"][0]["source"] == "musicbrainz" and view["items"][0]["status"] == "pinned"
+    assert view["items"][0]["date"] == "2027-01-22"                                              # upgraded from Wikipedia's full date
+    assert [i["artist"] for i in view["dismissed"]] == ["Saxon"] and view["dismissed"][0]["source"] == "musicbrainz"
 
 
 def test_the_same_record_at_another_store_merges_and_disappears_once_bought():

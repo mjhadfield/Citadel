@@ -301,7 +301,7 @@ def _release_events(start_s: str, end_s: str) -> list[dict[str, Any]]:
         m = i.get("meta") or {}
         return releases_w.wanted(m.get("type"), m.get("secondary") or [], types, include_extras)
 
-    items = content.list_items("release", keep=keep, oldest_first=True).get("items") or []
+    items = content.list_items("release", keep=keep, oldest_first=True, source_priority=releases_w.SOURCE_PRIORITY).get("items") or []
     return [{
         "id": f"releases:{r['id']}",
         "layer": "releases",
@@ -316,7 +316,7 @@ def _release_events(start_s: str, end_s: str) -> list[dict[str, Any]]:
         "detail": "",
         "colour": None,
         "href": _safe_url(r.get("url")),
-        "meta": {"artist": r.get("artist") or "", "album": r.get("title") or ""},
+        "meta": {"artist": r.get("artist") or "", "album": r.get("title") or "", "source": r.get("source") or "musicbrainz"},
     } for r in items]
 
 

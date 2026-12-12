@@ -8,7 +8,9 @@
 html[data-family="borg"] .sx__top .hud { color: var(--brg-node); letter-spacing: .18em; }
 
 /* ---- section list: angular Borg console tabs ---------------------------------------------------------------------- */
-html[data-family="borg"] .sx__tabs { gap: 4px; }
+html[data-family="borg"] .sx__tabs { gap: 14px; }
+html[data-family="borg"] .sx__group-label { color: var(--brg-axis); letter-spacing: .18em; }
+html[data-family="borg"] .sx__group-list { gap: 3px; }
 html[data-family="borg"] .sx__tabs button {
   border: 1px solid color-mix(in srgb, var(--brg-frame) 22%, transparent);
   border-left: 3px solid color-mix(in srgb, var(--brg-sub) 60%, transparent);
@@ -28,6 +30,27 @@ html[data-family="borg"] .sx__tabs button[aria-selected="true"] {
   font-weight: 700;
 }
 html[data-family="borg"] .sx__tabs button[aria-selected="true"] .i { color: var(--brg-on); }
+
+/* ---- section header, sub-tabs & profile bar ----------------------------------------------------------------------- */
+html[data-family="borg"] .sx__head { border-bottom-color: color-mix(in srgb, var(--brg-frame) 30%, transparent); }
+html[data-family="borg"] .sx__title { color: var(--brg-node); letter-spacing: .1em; text-transform: uppercase; }
+html[data-family="borg"] .sx__subtabs { gap: 4px; margin-bottom: 0; padding-bottom: 8px; }
+html[data-family="borg"] .sx__subtabs button {
+  padding: 7px 14px;
+  border: 1px solid color-mix(in srgb, var(--brg-frame) 26%, transparent);
+  border-bottom: 2px solid color-mix(in srgb, var(--brg-frame) 26%, transparent);
+  background: color-mix(in srgb, var(--brg-frame) 5%, var(--surface));
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+}
+html[data-family="borg"] .sx__subtabs button:hover {
+  color: var(--silver-hi); border-color: color-mix(in srgb, var(--brg-node) 55%, transparent);
+  background: color-mix(in srgb, var(--brg-node) 12%, var(--surface-2));
+}
+html[data-family="borg"] .sx__subtabs button[aria-selected="true"] {
+  color: var(--brg-on); background: var(--brg-node); border-color: var(--brg-node); border-bottom-color: var(--brg-axis); font-weight: 700;
+}
+html[data-family="borg"] .sx__ctx, html[data-family="borg"] .sx-fold { border-color: color-mix(in srgb, var(--brg-frame) 28%, transparent); }
+html[data-family="borg"] .sx-fold summary::before, html[data-family="borg"] .nsec__summary-main::before { color: var(--brg-node); }
 
 /* ---- cards: stepped gold-to-emerald crosshair rule after title ---------------------------------------------------- */
 html[data-family="borg"] .sx__card .card__head { gap: 12px; }

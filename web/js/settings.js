@@ -6,14 +6,50 @@ import { THEMES, FAMILY_LABEL, applySpec, applySyncedLook, family, familyOf, mod
 import { GROUPS, TOKENS, alpha, derive, opacityOf, solid, tokensFor } from './palette.js';
 import * as motion from './motion.js';
 
-const TABS = [['links', 'Links', 'globe'], ['projects', 'Projects', 'grid'], ['remote', 'Remote access', 'desk'], ['widgets', 'Widgets', 'cal'], ['appearance', 'Appearance', 'sun'], ['profiles', 'Profiles', 'cards'], ['navigation', 'Navigation', 'list'], ['music', 'Music', 'disc'], ['listen', 'Music page', 'wave'], ['news', 'News', 'news'], ['screens', 'Screens & devices', 'server'], ['maintenance', 'Maintenance & logs', 'gear'], ['about', 'About', 'chip']];
+const NAV_GROUPS = [
+  { id: 'interface', label: 'Interface', sections: ['appearance', 'profiles', 'navigation'] },
+  { id: 'home', label: 'Home & apps', sections: ['workspace', 'calendar', 'notifications'] },
+  { id: 'content', label: 'Content & feeds', sections: ['news', 'spotify', 'gigs', 'vinyl'] },
+  { id: 'system', label: 'System', sections: ['devices', 'system'] },
+];
+const SECTIONS = {
+  appearance:    { label: 'Appearance',          icon: 'palette', tabs: [['theme', 'Theme & display'], ['styles', 'Custom styles']] },
+  profiles:      { label: 'Profiles',            icon: 'cards',   tabs: [['layout', 'Home layout'], ['header', 'Header & sync'], ['manage', 'Manage profiles']] },
+  navigation:    { label: 'Navigation',          icon: 'list',    tabs: [['pages', 'Pages'], ['groups', 'Desktop groups'], ['bookmarks', 'Bookmarks bar']] },
+  workspace:     { label: 'Apps & access',       icon: 'grid',    tabs: [['links', 'Links'], ['projects', 'Projects'], ['remote', 'Remote access']] },
+  calendar:      { label: 'Calendar & local',    icon: 'cal',     tabs: [['google', 'Google Calendar'], ['ical', 'iCal & horizon'], ['weather', 'Weather'], ['bins', 'Bins']] },
+  notifications: { label: 'Notifications',       icon: 'alarm',   tabs: [['banner', 'Home banner'], ['push', 'Phone push']] },
+  news:          { label: 'News',                icon: 'news',    tabs: [['front', 'Front page'], ['sections', 'Sections & feeds'], ['learning', 'Learning & rules'], ['f1', 'F1 spoiler shield']] },
+  spotify:       { label: 'Spotify & playlists', icon: 'wave',    tabs: [['connect', 'Spotify'], ['playlists', 'Playlists'], ['services', 'External services'], ['tools', 'Housekeeping']] },
+  gigs:          { label: 'Gigs & artists',      icon: 'bolt',    tabs: [['booked', 'Booked gigs'], ['radar', 'Gig radar'], ['artists', 'Followed artists']] },
+  vinyl:         { label: 'Releases & vinyl',    icon: 'disc',    tabs: [['preorders', 'Pre-orders'], ['shops', 'Vinyl shops'], ['releases', 'Album releases']] },
+  devices:       { label: 'Devices & screens',   icon: 'server',  tabs: [['enrolled', 'Devices'], ['tv', 'TV & screens']] },
+  system:        { label: 'System & logs',       icon: 'gear',    tabs: [['schedule', 'Schedule & backups'], ['logs', 'Event log'], ['about', 'About']] },
+};
+const LEGACY_HASH = {
+  links: ['workspace', 'links'], projects: ['workspace', 'projects'], remote: ['workspace', 'remote'],
+  widgets: ['calendar', 'google'], appearance: ['appearance', 'theme'], profiles: ['profiles', 'layout'],
+  navigation: ['navigation', 'pages'], music: ['gigs', 'booked'], listen: ['spotify', 'connect'],
+  news: ['news', 'front'], screens: ['devices', 'enrolled'], maintenance: ['system', 'schedule'],
+  about: ['system', 'about'],
+};
+function parseRoute(hash = location.hash) {
+  const raw = String(hash || '').replace(/^#/, '').trim();
+  if (!raw) return ['appearance', 'theme'];
+  const [head, tail] = raw.split('/', 2);
+  if (SECTIONS[head]) {
+    const tabs = SECTIONS[head].tabs;
+    return [head, tabs.some(t => t[0] === tail) ? tail : tabs[0][0]];
+  }
+  return LEGACY_HASH[head] ? [...LEGACY_HASH[head]] : ['appearance', 'theme'];
+}
 // LCARS screen overlays to try (Settings → Appearance → Overlay; lcars.css). 'scan' = the Citadel scanlines, the default.
 const LC_OVERLAYS = [['scan', 'Scanlines'], ['none', 'None'], ['vignette', 'Vignette'], ['dots', 'Dot grid'], ['bands', 'Bands'], ['tint', 'Tinted']];
 const panel = $('#panel');
 let cfg = null, live = null, liveState = null, extras = { artists: { artists: [], music_db: false }, gigs: [] };   // config, live widget status, artists + gigs
 let maint = { jobs: [], log_counts: {}, backups: [], now: 0 }, logs = { items: [], sources: [], counts: {} };   // schedule table + event log
 const logf = { level: 'warning', source: '', q: '' };                                                      // the log's current filter
-let tab = TABS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'links';
+let [section, subtab] = parseRoute(location.hash);
 let editing = null;                     // {kind:'link'|'project', id} | {kind, id:'new'}
 let enrol = null;                       // last generated enrolment link
 let musicCfg = null, musicLink = null, gcalLink = null;   // Music settings + last Spotify / Google Calendar login links
@@ -22,10 +58,12 @@ const svcTests = {};                    // service id -> {ok, message} from its 
 
 // A dashboard card can link straight to "add one of these" (e.g. Next gig's small + button) with ?add=<kind>,
 // instead of only landing on the tab and leaving the person to find the button themselves.
-const addParam = new URLSearchParams(location.search).get('add');
-if (addParam === 'gig') { tab = 'music'; editing = { kind: 'gig', id: 'new' }; }
-if (addParam === 'remote') { tab = 'remote'; editing = { kind: 'remote', id: 'new' }; }
-if (addParam) history.replaceState(null, '', location.pathname + location.hash);   // don't reopen it again on every refresh
+const searchParams = new URLSearchParams(location.search);
+const addParam = searchParams.get('add');
+const scopeParam = searchParams.get('scope');
+if (addParam === 'gig') { section = 'gigs'; subtab = 'booked'; editing = { kind: 'gig', id: 'new' }; }
+if (addParam === 'remote') { section = 'workspace'; subtab = 'remote'; editing = { kind: 'remote', id: 'new' }; }
+if (addParam || scopeParam) history.replaceState(null, '', `${location.pathname}#${section}/${subtab}`);   // don't reopen it again on every refresh
 
 const VALID_MOTIONS = new Set(['off', 'calm', 'lively']);
 const VALID_OVERLAYS = new Set(['scan', 'none', 'vignette', 'dots', 'bands', 'tint']);
@@ -96,7 +134,15 @@ const on = (form, name) => !!form.elements[name]?.checked;
 const sameGroup = (list, i, d) => !!list[i + d] && list[i + d].pinned === list[i].pinned;
 
 // ---- Links --------------------------------------------------------------------------------------------------
+const LINK_VIEWS = [
+  ['for_media', 'Use as Media view'], ['for_music', 'Use as Companion view'], ['for_sql', 'Use as SQL DB view'],
+  ['for_ai', 'Use as Odysseus view'], ['for_house', 'Use as House view'], ['for_casino', 'Use as Casino view'],
+  ['for_labels', 'Use as Labels view'], ['for_holodeck', 'Use as Holodeck view'], ['for_lab', 'Use as HomeLab view'],
+  ['for_sensors', 'Use as Fleet view'], ['for_vitals', 'Use as Vitals view'], ['for_mtg', 'Use as MTG view'],
+];
+
 function linkForm(l = {}) {
+  const assigned = LINK_VIEWS.filter(([k]) => l[k]).length;
   return `<form class="form" data-form="link" data-id="${esc(l.id || '')}">
     <div class="form-grid">
       ${field('Name', input('name', l.name, 'required maxlength="60"'))}
@@ -110,19 +156,13 @@ function linkForm(l = {}) {
       ${check('is_primary', 'Highlight this tile', l.is_primary)}
       ${check('show_guest', 'Show on the guest page', l.show_guest, '')}
       ${check('more', 'Only in the expanded Launchpad', l.tier === 'more')}
-      ${check('for_media', 'Use as Media view', l.for_media, '')}
-      ${check('for_music', 'Use as Companion view', l.for_music, '')}
-      ${check('for_sql', 'Use as SQL DB view', l.for_sql, '')}
-      ${check('for_ai', 'Use as Odysseus view', l.for_ai, '')}
-      ${check('for_house', 'Use as House view', l.for_house, '')}
-      ${check('for_casino', 'Use as Casino view', l.for_casino, '')}
-      ${check('for_labels', 'Use as Labels view', l.for_labels, '')}
-      ${check('for_holodeck', 'Use as Holodeck view', l.for_holodeck, '')}
-      ${check('for_lab', 'Use as HomeLab view', l.for_lab, '')}
-      ${check('for_sensors', 'Use as Fleet view', l.for_sensors, '')}
-      ${check('for_vitals', 'Use as Vitals view', l.for_vitals, '')}
-      ${check('for_mtg', 'Use as MTG view', l.for_mtg, '')}
     </div>
+    <details class="sx-fold"${assigned ? ' open' : ''}>
+      <summary>Assign to a Citadel page${assigned ? ` <span class="chip chip--new">${assigned} assigned</span>` : ''}</summary>
+      <div class="checks checks--grid">
+        ${LINK_VIEWS.map(([k, label]) => check(k, label, l[k], '')).join('')}
+      </div>
+    </details>
     <div class="form-actions">${act('cancel', 'Cancel')}<button class="btn btn--solid" type="submit">Save link</button></div></form>`;
 }
 
@@ -418,6 +458,7 @@ const today = () => { const d = new Date(); return isoOf(d.getFullYear(), d.getM
 const SOURCE_LABEL = { 'music-companion': 'Music Companion', manual: 'Added by you' };
 
 function gigForm(g = {}) {
+  const isEdit = Boolean(g.id);
   return `<form class="form" data-form="gig" data-id="${esc(g.id || '')}"><div class="form-grid">
       ${field('Artist', input('artist', g.artist, 'required maxlength="80"'))}
       ${field('Date', input('date', g.date, 'required type="date"'))}
@@ -426,16 +467,20 @@ function gigForm(g = {}) {
       ${field('Doors (optional)', input('doors', g.doors, 'type="time"'))}
       ${field('Ticket link (optional)', input('ticket_url', g.ticket_url || '', 'type="url" placeholder="https://…"'))}
       ${field('Notes (optional)', input('notes', g.notes, 'maxlength="200" placeholder="e.g. block B, meeting Sam at 5"'), '', 'wide')}
-    </div><div class="form-actions">${act('cancel', 'Cancel')}<button class="btn btn--solid" type="submit">Save gig</button></div></form>`;
+    </div><div class="form-actions">${act('cancel', 'Cancel')}${isEdit ? act('dup-gig', 'Duplicate', `data-id="${g.id}"`) : ''}<button class="btn btn--solid" type="submit">${isEdit ? 'Save gig' : 'Add gig'}</button></div></form>`;
 }
 
 function gigsCard() {
-  const rows = extras.gigs.map(g => editing?.kind === 'gig' && editing.id === g.id ? `<li class="item item--edit">${gigForm(g)}</li>`
-    : `<li class="item"><span class="item__icon">${ico('bolt')}</span>
+  const dupAfter = editing?.kind === 'gig' && editing.id === 'new' && extras.gigs.some(x => x.id === editing.afterId) ? editing.afterId : null;
+  const rows = extras.gigs.map(g => {
+    if (editing?.kind === 'gig' && editing.id === g.id) return `<li class="item item--edit">${gigForm(g)}</li>`;
+    const row = `<li class="item"><span class="item__icon">${ico('bolt')}</span>
         <div class="item__main"><b>${esc(g.artist)}</b>${g.date < today() ? '<span class="chip">Past</span>' : ''}
           <div class="item__sub">${esc(g.date)}${g.venue || g.city ? ` · ${esc([g.venue, g.city].filter(Boolean).join(', '))}` : ''}${g.doors ? ` · doors ${esc(g.doors)}` : ''}</div></div>
-        <div class="item__acts">${act('edit-gig', 'Edit', `data-id="${g.id}"`)}${act('delete-gig', 'Delete', `data-id="${g.id}" data-name="${esc(g.artist)}"`, 'btn--danger')}</div></li>`).join('');
-  const adding = editing?.kind === 'gig' && editing.id === 'new' ? `<li class="item item--edit">${gigForm()}</li>` : '';
+        <div class="item__acts">${act('edit-gig', 'Edit', `data-id="${g.id}"`)}${act('dup-gig', 'Duplicate', `data-id="${g.id}"`)}${act('delete-gig', 'Delete', `data-id="${g.id}" data-name="${esc(g.artist)}"`, 'btn--danger')}</div></li>`;
+    return dupAfter === g.id ? `${row}<li class="item item--edit">${gigForm(editing.seed)}</li>` : row;
+  }).join('');
+  const adding = editing?.kind === 'gig' && editing.id === 'new' && !dupAfter ? `<li class="item item--edit">${gigForm(editing.seed)}</li>` : '';
   return card('Booked gigs', '',
     `<div class="bar-actions">${act('new-gig', `${ico('play')}Add gig`, '', 'btn--go')}</div><ul class="items">${adding}${rows || (adding ? '' : '<li class="item"><span class="field__h">No gigs yet.</span></li>')}</ul>`);
 }
@@ -474,6 +519,7 @@ function releasesCard() {
 const shopRow = (x = {}) => `<div class="feedcfg shopcfg" data-shop data-id="${esc(x.id || '')}" data-kind="${esc(x.kind || 'shopify')}">
   ${input('s_name', x.name || '', 'placeholder="Name" maxlength="40" aria-label="Store name"')}${input('s_url', x.url || '', 'type="url" placeholder="https://store.example" aria-label="Store address"')}
   ${x.kind === 'wix' ? input('s_coll', '', 'placeholder="(whole shop)" disabled aria-label="Wix shops are watched whole"')
+    : (x.kind === 'svart' || x.kind === 'plastichead') ? input('s_coll', '', 'placeholder="(pre-orders)" disabled aria-label="Watched automatically"')
     : input('s_coll', x.collection || '', `placeholder="${x.kind === 'juno' ? 'metal,rock,punk-hardcore' : 'pre-orders'}" maxlength="120" aria-label="${x.kind === 'juno' ? 'Juno sections' : 'Pre-order collection'}"`)}
   ${check('s_on', 'On', x.enabled !== false)}${act('check-shop', 'Check')}${act('remove-shop', 'Remove', '', 'btn--danger')}</div>`;
 
@@ -597,28 +643,46 @@ const feedRow = (f = {}) => `<div class="feedcfg" data-feed data-id="${esc(f.id 
   ${check('f_on', 'On', f.enabled !== false)}<span class="feedcfg__acts">${act('test-feed', 'Test')}${act('remove-feed', 'Remove', '', 'btn--danger')}</span>
   <div class="feedcfg__result">${f.id ? feedStatus(f.id) : ''}</div></div>`;
 
-function sectionBlock(sec, i, n) {
+function sectionBlock(sec, i, n, open = false) {
   const s = cfg.widgets.news.settings;
   const have = new Set(sec.feeds.map(f => f.url));
   const sugg = (s.suggested[sec.id] || []).filter(f => !have.has(f.url));
-  return `<fieldset class="nsec" data-sec data-id="${esc(sec.id || '')}">
-    <div class="nsec__head">${input('s_name', sec.name || '', 'maxlength="30" placeholder="Section name" aria-label="Section name" required')}
-      ${check('s_on', 'On', sec.enabled !== false)}${check('s_front', 'On the front page', sec.front !== false)}
-      <label class="nsec__with"><span>Front-page tile</span><select class="input" name="s_with" aria-label="Front-page tile">${[['', 'Its own'], ...cfg.widgets.news.settings.sections.filter(x => x.id !== sec.id).map(x => [x.id, `Shared with ${x.name}`])].map(([v, l]) => `<option value="${esc(v)}"${(sec.front_with || '') === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>${sec.id === 'music' || sec.personal ? check('s_personal', 'Only stories about my artists', !!sec.personal, 'From Music Companion: artists you play, own on vinyl or have seen live. “Everything” is a click away on the page.') : ''}
-      <span class="nsec__acts">${act('move-sec', ico('up'), `data-d="-1" aria-label="Move up" ${i === 0 ? 'disabled' : ''}`, 'btn--icon')}${act('move-sec', ico('down'), `data-d="1" aria-label="Move down" ${i === n - 1 ? 'disabled' : ''}`, 'btn--icon')}${act('remove-sec', 'Remove section', '', 'btn--danger')}</span></div>
-    <p class="nsec__hint">Feeds, in order of preference — when several carry the same story, the first one keeps it.</p>
-    <div data-feeds>${sec.feeds.map(feedRow).join('')}</div>
-    <div class="bar-actions" style="padding:10px 0 4px">${sugg.length ? `<select class="input nsec__sugg" data-suggest aria-label="Suggested sources"><option value="">Add a suggested source…</option>${sugg.map(f => `<option value="${esc(f.url)}" data-name="${esc(f.name)}">${esc(f.name)}</option>`).join('')}</select>` : ''}${act('add-feed', `${ico('plus')}Custom feed`, '', 'btn--go')}</div>
-    <div class="form-grid" style="margin-top:8px">
-      ${field('Hide stories mentioning (one per line)', `<textarea class="input" name="s_exclude" rows="3" spellcheck="false" placeholder="e.g. Strictly">${esc((sec.exclude || []).join('\n'))}</textarea>`)}
-      ${field('Only show stories mentioning (one per line)', `<textarea class="input" name="s_include" rows="3" spellcheck="false" placeholder="Empty = everything">${esc((sec.include || []).join('\n'))}</textarea>`)}
-      ${field('Keep in the archive for (days)', input('s_keep', sec.keep_days ?? 30, 'type="number" min="3" max="365"'), 'Saved and 👍 stories are kept for good.')}
-    </div>
-    <details class="nsec__lean"${(sec.favour || []).length || (sec.play_down || []).length ? ' open' : ''}><summary>Leanings — what this section favours and plays down</summary>
+  const title = (sec.name || '').trim() || 'New section';
+  const feedCount = sec.feeds.length;
+  return `<details class="nsec" data-sec data-id="${esc(sec.id || '')}"${open ? ' open' : ''}>
+    <summary class="nsec__summary">
+      <span class="nsec__summary-main">
+        <b data-sec-title>${esc(title)}</b>
+        ${sec.enabled === false ? '<span class="chip chip--warn">Off</span>' : ''}
+        ${sec.front !== false ? '<span class="chip">Front page</span>' : ''}
+        <span class="chip">${feedCount} ${feedCount === 1 ? 'feed' : 'feeds'}</span>
+        ${sec.personal ? '<span class="chip chip--new">My artists</span>' : ''}
+      </span>
+      <span class="nsec__acts">
+        ${act('move-sec', ico('up'), `data-d="-1" aria-label="Move up" ${i === 0 ? 'disabled' : ''}`, 'btn--icon')}
+        ${act('move-sec', ico('down'), `data-d="1" aria-label="Move down" ${i === n - 1 ? 'disabled' : ''}`, 'btn--icon')}
+      </span>
+    </summary>
+    <div class="nsec__body">
+      <div class="nsec__head">${input('s_name', sec.name || '', 'maxlength="30" placeholder="Section name" aria-label="Section name" required')}
+        ${check('s_on', 'On', sec.enabled !== false)}${check('s_front', 'On the front page', sec.front !== false)}
+        <label class="nsec__with"><span>Front-page tile</span><select class="input" name="s_with" aria-label="Front-page tile">${[['', 'Its own'], ...cfg.widgets.news.settings.sections.filter(x => x.id !== sec.id).map(x => [x.id, `Shared with ${x.name}`])].map(([v, l]) => `<option value="${esc(v)}"${(sec.front_with || '') === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>${sec.id === 'music' || sec.personal ? check('s_personal', 'Only stories about my artists', !!sec.personal, 'From Music Companion: artists you play, own on vinyl or have seen live. “Everything” is a click away on the page.') : ''}
+        <span class="nsec__acts">${act('remove-sec', 'Remove section', '', 'btn--danger')}</span></div>
+      <p class="nsec__hint">Feeds, in order of preference — when several carry the same story, the first one keeps it.</p>
+      <div data-feeds>${sec.feeds.map(feedRow).join('')}</div>
+      <div class="bar-actions" style="padding:10px 0 4px">${sugg.length ? `<select class="input nsec__sugg" data-suggest aria-label="Suggested sources"><option value="">Add a suggested source…</option>${sugg.map(f => `<option value="${esc(f.url)}" data-name="${esc(f.name)}">${esc(f.name)}</option>`).join('')}</select>` : ''}${act('add-feed', `${ico('plus')}Custom feed`, '', 'btn--go')}</div>
       <div class="form-grid" style="margin-top:8px">
-        ${field('Favour (one per line)', `<textarea class="input" name="s_favour" rows="5" spellcheck="false" placeholder="e.g. space&#10;physics">${esc((sec.favour || []).join('\n'))}</textarea>`, 'Stories mentioning these move up.')}
-        ${field('Play down (one per line)', `<textarea class="input" name="s_play_down" rows="5" spellcheck="false" placeholder="e.g. climate&#10;weather">${esc((sec.play_down || []).join('\n'))}</textarea>`, 'These sink down the list but aren’t hidden. A word, a feed’s own category (e.g. “Climate change”), or part of an address starting with “/” (e.g. /weather/).')}
-      </div></details></fieldset>`;
+        ${field('Hide stories mentioning (one per line)', `<textarea class="input" name="s_exclude" rows="3" spellcheck="false" placeholder="e.g. Strictly">${esc((sec.exclude || []).join('\n'))}</textarea>`)}
+        ${field('Only show stories mentioning (one per line)', `<textarea class="input" name="s_include" rows="3" spellcheck="false" placeholder="Empty = everything">${esc((sec.include || []).join('\n'))}</textarea>`)}
+        ${field('Keep in the archive for (days)', input('s_keep', sec.keep_days ?? 30, 'type="number" min="3" max="365"'), 'Saved and 👍 stories are kept for good.')}
+      </div>
+      <details class="nsec__lean"${(sec.favour || []).length || (sec.play_down || []).length ? ' open' : ''}><summary>Leanings — what this section favours and plays down</summary>
+        <div class="form-grid" style="margin-top:8px">
+          ${field('Favour (one per line)', `<textarea class="input" name="s_favour" rows="5" spellcheck="false" placeholder="e.g. space&#10;physics">${esc((sec.favour || []).join('\n'))}</textarea>`, 'Stories mentioning these move up.')}
+          ${field('Play down (one per line)', `<textarea class="input" name="s_play_down" rows="5" spellcheck="false" placeholder="e.g. climate&#10;weather">${esc((sec.play_down || []).join('\n'))}</textarea>`, 'These sink down the list but aren’t hidden. A word, a feed’s own category (e.g. “Climate change”), or part of an address starting with “/” (e.g. /weather/).')}
+        </div></details>
+    </div>
+  </details>`;
 }
 
 function newsSectionsCard() {
@@ -629,7 +693,6 @@ function newsSectionsCard() {
       <div class="form-actions">${act('refresh-widget', 'Sync now', 'data-id="news"')}<button class="btn btn--solid" type="submit">Save sections</button></div></form>`);
 }
 
-const newsTab = () => newsFrontCard() + newsShieldCard() + newsLearningCard() + newsSectionsCard();
 /** After a move/add/remove, only the first section can't go up and only the last can't go down. */
 function renumberSections() {
   const all = $$('#nsecs [data-sec]');
@@ -684,8 +747,7 @@ function musicHousekeepingCard() {
     <p class="sx__intro">Songs are matched on Spotify once and remembered; forgetting makes them all look again (picks you made by hand are kept).</p>`);
 }
 
-const musicPageTab = () => musicCfg ? spotifyCard() + playlistDefaultsCard() + servicesCard() + musicHousekeepingCard()
-  : card('Music page', '<span class="spin"></span>', '');
+const needMusic = fn => () => (musicCfg ? fn() : card('Spotify & playlists', '<span class="spin"></span>', ''));
 
 // ---- Screens & devices ------------------------------------------------------------------------------------------
 const PANEL_LABELS = { bins: ['Bins', ''], gigs: ['Next gig', ''], diary: ['Calendar', 'Anyone who can see the TV will see your events.'] };
@@ -816,7 +878,9 @@ async function paintMaint() {
   await loadMaint();
   maint.jobs.forEach(j => { const el = $(`[data-job-status="${CSS.escape(j.id)}"]`); if (el) el.innerHTML = jobStatusHtml(j); });
   const list = $('#loglist'); if (list) list.innerHTML = logListHtml();
-  const tabBtn = $('[data-tab="maintenance"]'); if (tabBtn) tabBtn.classList.toggle('has-attn', needsAttention());
+  const secBtn = $('[data-sec="system"]'), subBtn = $('[data-subtab="schedule"]');
+  if (secBtn) secBtn.classList.toggle('has-attn', needsAttention());
+  if (subBtn) subBtn.classList.toggle('has-attn', needsAttention());
 }
 
 // ---- Appearance: Day/Night, Theme, and Styles -------------------------------------------------------------------------
@@ -942,7 +1006,7 @@ function previewStyle(f) {
   $$('.colour', f).forEach(c => { c.querySelector('code').textContent = c.querySelector('input').value; });
 }
 
-function appearanceTab() {
+function appearanceParts() {
   const customs = cfg.appearance.styles, curTheme = theme(), curFam = family(), curStyle = style(), m = mode();
   const builtins = stylesForFamily(curFam);
   const famCustoms = customs.filter(s => s.family === curFam);
@@ -961,23 +1025,32 @@ function appearanceTab() {
         <div class="item__main"><b>${esc(s.name)}</b>${`c:${s.id}` === curStyle ? `<span class="chip chip--new">${syncGroup ? 'Synced' : 'This device'}</span>` : ''}${s.day.background.file || s.night.background.file ? '<span class="chip">Background</span>' : ''}${overrides(s) ? '<span class="chip">Advanced</span>' : ''}
           <div class="item__sub">Day primary ${esc(s.day.accent)} · Night primary ${esc(s.night.accent)}</div></div>
         <div class="item__acts">${act('edit-style', 'Edit', `data-id="${esc(s.id)}"`)}${act('copy-style', 'Duplicate', `data-id="${esc(s.id)}"`)}${act('delete-style', 'Delete', `data-id="${esc(s.id)}" data-name="${esc(s.name)}"`, 'btn--danger')}</div></li>`).join('');
-  // LCARS and Borg: how much it moves between page changes (motion.js)
   const lv = motion.savedLevel(), motionRow = (curFam !== 'lcars' && curFam !== 'borg') ? ''
     : `<div class="bar-actions modepick modepick--motion"><span class="field__l">Motion</span>${motion.LEVEL_NAMES.map(([k, label]) =>
       `<button type="button" class="btn${k === lv ? ' btn--go' : ''}" data-do="use-motion" data-level="${k}" aria-pressed="${k === lv}">${label}</button>`).join('')}</div>`;
-  // LCARS family only: the screen overlay over everything (theme-init.js sets html[data-lc-overlay]; lcars.css draws it)
   const ovCur = currentOverlay();
   const overlayRow = curFam !== 'lcars' ? ''
     : `<div class="bar-actions modepick modepick--motion"><span class="field__l">Overlay</span>${LC_OVERLAYS.map(([k, label]) =>
       `<button type="button" class="btn${k === ovCur ? ' btn--go' : ''}" data-do="use-overlay" data-overlay="${k}" aria-pressed="${k === ovCur}">${label}</button>`).join('')}</div>`;
   const adding = editing?.kind === 'style' && editing.id === 'new' ? `<li class="item item--edit">${styleForm(editing.seed || { family: curFam }, editing.view)}</li>` : '';
   const themeIntro = syncGroup ? `Synced across the <code>${esc(syncGroup)}</code> profile group.` : '';
+  return { curFam, builtins, themeIntro, modes, themeTiles, motionRow, overlayRow, styleTiles, adding, rows };
+}
+
+function appearanceThemeTab() {
+  const { curFam, themeIntro, modes, themeTiles, motionRow, overlayRow, styleTiles } = appearanceParts();
   return card('Theme', themeIntro,
     `<div class="bar-actions modepick">${modes}</div><div class="themepicks">${themeTiles}</div>${motionRow}${overlayRow}`)
     + card(`${FAMILY_LABEL[curFam]} styles`, '',
     `<div class="themepicks">${styleTiles}</div>
-     <div class="bar-actions modepick modepick--motion"><span class="field__l">New style</span>${builtins.map(s => act('new-style', `${ico('plus')}${esc(s.name)}`, `data-from="${esc(s.id)}"`)).join('')}</div>
-     <ul class="items">${adding}${rows}</ul>`);
+     <div class="bar-actions">${act('goto-subtab', `${ico('palette')}Manage custom styles`, 'data-subtab="styles"', 'btn--go')}</div>`);
+}
+
+function appearanceStylesTab() {
+  const { curFam, builtins, adding, rows } = appearanceParts();
+  return card(`Custom styles · ${FAMILY_LABEL[curFam]}`, 'Create from any built-in style, or edit your own colours and backgrounds.',
+    `<div class="bar-actions modepick modepick--motion"><span class="field__l">New style</span>${builtins.map(s => act('new-style', `${ico('plus')}${esc(s.name)}`, `data-from="${esc(s.id)}"`)).join('')}</div>
+     <ul class="items">${adding}${rows || (adding ? '' : '<li class="item"><span class="field__h">No custom styles in this family yet.</span></li>')}</ul>`);
 }
 
 // ---- Profiles: per-device Home screen layouts, rail side, header items, and optional look sync ---------------------
@@ -1040,11 +1113,14 @@ function computePreviewSpans(cards) {
   return out;
 }
 
-function profilesTab() {
+function profileContextBar() {
   const p = ensureDraft(), activeId = liveState?.profile?.id || 'default';
   const picker = cfg.profiles.map(x => `<button type="button" class="btn${x.id === p.id ? ' btn--go' : ''}" data-do="prof-pick" data-id="${esc(x.id)}" aria-pressed="${x.id === p.id}">${esc(x.name)}${x.id === activeId ? '<span class="chip chip--new">In use here</span>' : ''}</button>`).join('');
-  const tmpls = (cfg.profile_templates || []).map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join('');
+  return `<div class="sx__ctx"><span class="field__l">Profile</span><div class="sx__ctx-picks">${picker}</div>${act('prof-to-nav', 'Edit navigation →', `data-id="${esc(p.id)}"`, 'sx__ctx-link')}</div>`;
+}
 
+function profilesLayoutTab() {
+  const p = ensureDraft();
   const placed = new Set(p.home.rows.flatMap(r => r.cards.map(c => c.id)));
   const hiddenCards = (cfg.home_cards || []).filter(c => !placed.has(c.id));
   const monitoringPlaced = placed.has('monitoring');
@@ -1085,24 +1161,24 @@ function profilesTab() {
         ${p.home.rows.length > 1 ? `<select class="input input--sm" data-prof-add-row aria-label="Row for ${esc(c.label)}">${addRowBtns}</select>` : ''}
         ${act('prof-card-add', `${ico('plus')}Add`, `data-id="${esc(c.id)}"`, 'btn--go')}</div>`).join('')}</div></div>` : '';
 
+  return card(`Home layout · ${p.name} (${p.home.rows.length} / 4 rows)`, '',
+    `<form class="form" data-form="profile" style="padding:0 18px 14px">
+      <div class="prof-prev" aria-label="Home layout preview">${previewRows}</div>
+      <div class="prof-rows">${rowBlocks}</div>
+      <div class="bar-actions" style="padding:10px 0 4px">
+        ${act('prof-row-add', `${ico('plus')}Add row`, p.home.rows.length >= 4 || !hiddenCards.length ? 'disabled' : '', 'btn--go')}
+        ${!monitoringPlaced ? `<span style="margin-left:auto">${check('show_monitoring_card', 'Show Monitoring card on smaller screens', p.home.show_monitoring_card)}</span>` : ''}
+      </div>
+      ${hiddenTray}
+      <div class="form-actions">${act('prof-reset', 'Load default layout')}<button class="btn btn--solid" type="submit">Save profile</button></div>
+    </form>`);
+}
+
+function profilesHeaderTab() {
+  const p = ensureDraft();
   const deskPath = p.rail === 'right' ? `/desk/left?wall&profile=${p.id}#home` : `/?profile=${p.id}#home`;
   const directUrl = `${cfg.public_url}${deskPath}`;
-
-  return card('Profiles', 'Each profile sets its own Home cards, header items, rail side and Navigation.',
-    `<div class="bar-actions modepick">${picker}</div>
-     <div class="bar-actions" style="padding-top:0">
-       ${act('prof-dup', 'Duplicate')}
-       ${act('prof-rename', 'Rename')}
-       ${p.is_default ? '' : act('prof-del', 'Delete', `data-id="${esc(p.id)}" data-name="${esc(p.name)}"`, 'btn--danger')}
-     </div>
-     <form class="form prof-new" data-form="profile-create" style="padding:0 18px 16px">
-       <div class="prof-new__row">
-         ${input('name', '', 'required maxlength="40" placeholder="New profile name (e.g. Gaming Left)"')}
-         <select class="input" name="template" aria-label="Template">${tmpls}</select>
-         <button class="btn btn--go" type="submit">${ico('plus')}Create profile</button>
-       </div>
-     </form>`)
-  + card(`Layout & Header · ${p.name}`, '',
+  return card(`Header & sync · ${p.name}`, '',
     `<form class="form" data-form="profile" style="padding:0 18px 14px">
       <div class="bar-actions modepick" style="padding:4px 0 12px"><span class="field__l">Navigation rail</span>
         ${[['left', 'Left (standard)'], ['right', 'Right (mirrored)']].map(([k, l]) => `<button type="button" class="btn${p.rail === k ? ' btn--go' : ''}" data-do="prof-rail" data-rail="${k}" aria-pressed="${p.rail === k}">${esc(l)}</button>`).join('')}
@@ -1115,24 +1191,34 @@ function profilesTab() {
       </div>
       <div class="form-grid" style="margin-top:12px">
         ${field('Theme & Day/Night sync group (optional)', input('look_sync_group', p.look_sync_group || '', 'maxlength="32" pattern="[a-z0-9-]*" placeholder="e.g. gaming-desk (blank = independent)"'), 'Profiles sharing a group name stay in the same Theme, Style, Day/Night mode, Motion and Overlay.')}
-        ${field('Direct window address', `<input class="input" readonly value="${esc(directUrl)}" data-select-all aria-label="Direct profile address">`, 'Open directly or assign a device in Screens &amp; devices.')}
+        ${field('Direct window address', `<input class="input" readonly value="${esc(directUrl)}" data-select-all aria-label="Direct profile address">`, 'Open directly or assign a device in Devices &amp; screens.')}
       </div>
-      <div class="sx__sub hud" style="margin:14px 0 8px">Home screen (${p.home.rows.length} / 4 rows)</div>
-      <div class="prof-prev" aria-label="Home layout preview">${previewRows}</div>
-      <div class="prof-rows">${rowBlocks}</div>
-      <div class="bar-actions" style="padding:10px 0 4px">
-        ${act('prof-row-add', `${ico('plus')}Add row`, p.home.rows.length >= 4 || !hiddenCards.length ? 'disabled' : '', 'btn--go')}
-        ${!monitoringPlaced ? `<span style="margin-left:auto">${check('show_monitoring_card', 'Show Monitoring card on smaller screens', p.home.show_monitoring_card)}</span>` : ''}
-      </div>
-      ${hiddenTray}
-      <div class="form-actions">${act('prof-reset', 'Load default layout')}<button class="btn btn--solid" type="submit">Save profile</button></div>
+      <div class="form-actions"><button class="btn btn--solid" type="submit">Save profile</button></div>
     </form>`);
+}
+
+function profilesManageTab() {
+  const p = ensureDraft();
+  const tmpls = (cfg.profile_templates || []).map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join('');
+  return card(`Manage · ${p.name}`, 'Profiles set their own Home cards, header items, rail side and Navigation.',
+    `<div class="bar-actions">
+       ${act('prof-dup', 'Duplicate')}
+       ${act('prof-rename', 'Rename')}
+       ${p.is_default ? '' : act('prof-del', 'Delete', `data-id="${esc(p.id)}" data-name="${esc(p.name)}"`, 'btn--danger')}
+     </div>
+     <form class="form prof-new" data-form="profile-create" style="padding:0 18px 16px">
+       <div class="prof-new__row">
+         ${input('name', '', 'required maxlength="40" placeholder="New profile name (e.g. Gaming Left)"')}
+         <select class="input" name="template" aria-label="Template">${tmpls}</select>
+         <button class="btn btn--go" type="submit">${ico('plus')}Create profile</button>
+       </div>
+     </form>`);
 }
 
 // ---- Navigation: page names, which pages a phone has tabs for (the rest go under More), which the desktop rail shows,
 // the order, and the desktop rail's groups (each page sits under one, or none). Every device shares one set unless a
 // profile (or legacy device) saves its own. Home stays first; Curate, Audio and Settings keep their place at the foot (Ops). ----
-let navScope = null;                    // 'shared' | 'profile:<id>' | 'device'
+let navScope = scopeParam || null;                    // 'shared' | 'profile:<id>' | 'device'
 const navProfileId = () => (navScope?.startsWith('profile:') ? navScope.slice(8) : null);
 const navSet = () => {
   const n = cfg.navigation, pid = navProfileId();
@@ -1170,14 +1256,13 @@ function navRows({ pages, groups }) {
   }).join('');
 }
 
-function navigationTab() {
+function navScopeState() {
   const n = cfg.navigation, activePid = liveState?.profile?.id || 'default';
   const activeUsesProf = !!n.profiles?.[activePid];
   const inUse = activeUsesProf ? `profile:${activePid}` : (n.device ? 'device' : 'shared');
   if (!navScope || (navScope === 'device' && !n.device) || (navProfileId() && !cfg.profiles.some(p => p.id === navProfileId()))) {
     navScope = inUse;
   }
-  const set = navSet(), hasOwn = navHasOwn();
   const scopeList = [
     ['shared', 'Every device', 'users'],
     ...cfg.profiles.map(p => [`profile:${p.id}`, p.name, 'cards']),
@@ -1185,13 +1270,23 @@ function navigationTab() {
   ];
   const scopes = scopeList.map(([k, label, icon]) =>
     `<button type="button" class="btn${k === navScope ? ' btn--go' : ''}" data-do="nav-scope" data-scope="${esc(k)}" aria-pressed="${k === navScope}">${ico(icon)}${esc(label)}${k === inUse ? '<span class="chip chip--new">In use here</span>' : ''}</button>`).join('');
+  return { n, set: navSet(), hasOwn: navHasOwn(), scopes };
+}
+
+function navPagesTab() {
+  const { set, hasOwn, scopes } = navScopeState();
   return card('Pages', '',
     `<div class="bar-actions modepick">${scopes}</div>
     <form class="form" data-form="navigation" style="padding:0 18px 12px">
       <div id="navs">${navRows(set)}</div>
-      <div class="form-actions">${hasOwn ? act('nav-forget', 'Use every device’s') : ''}${act('nav-reset', 'Reset')}<button class="btn btn--solid" type="submit">Save</button></div></form>`)
-  + card('Desktop groups', '',
-    `<form class="form" data-form="navgroups" style="padding:0 18px 12px">
+      <div class="form-actions">${hasOwn ? act('nav-forget', 'Use every device’s') : ''}${act('nav-reset', 'Reset')}<button class="btn btn--solid" type="submit">Save</button></div></form>`);
+}
+
+function navGroupsTab() {
+  const { n, set, scopes } = navScopeState();
+  return card('Desktop groups', '',
+    `<div class="bar-actions modepick">${scopes}</div>
+    <form class="form" data-form="navgroups" style="padding:0 18px 12px">
       <div id="navgroups">${set.groups.map(g => navGroupRow(g)).join('')}</div>
       <div class="form-actions">${act('ng-add', `${ico('plus')}Add group`, set.groups.length >= n.max_groups ? 'disabled' : '', 'btn--go')}<button class="btn btn--solid" type="submit">Save</button></div></form>`);
 }
@@ -1204,12 +1299,82 @@ function aboutTab() {
     `<ul class="items">${rows.map(([k, v]) => `<li class="item" style="grid-template-columns:200px 1fr"><span class="field__l">${esc(k)}</span><span class="mono" style="word-break:break-all">${esc(v)}</span></li>`).join('')}</ul>`);
 }
 
-// ---- rendering ---------------------------------------------------------------------------------------------------
+const VIEWS = {
+  'appearance/theme': appearanceThemeTab,
+  'appearance/styles': appearanceStylesTab,
+  'profiles/layout': profilesLayoutTab,
+  'profiles/header': profilesHeaderTab,
+  'profiles/manage': profilesManageTab,
+  'navigation/pages': navPagesTab,
+  'navigation/groups': navGroupsTab,
+  'navigation/bookmarks': shortcutsCard,
+  'workspace/links': linksTab,
+  'workspace/projects': projectsTab,
+  'workspace/remote': remoteTab,
+  'calendar/google': googleCalendarCard,
+  'calendar/ical': diaryCard,
+  'calendar/weather': weatherCard,
+  'calendar/bins': binsCard,
+  'notifications/banner': notificationsCard,
+  'notifications/push': pushCard,
+  'news/front': newsFrontCard,
+  'news/sections': newsSectionsCard,
+  'news/learning': newsLearningCard,
+  'news/f1': newsShieldCard,
+  'spotify/connect': needMusic(spotifyCard),
+  'spotify/playlists': needMusic(playlistDefaultsCard),
+  'spotify/services': needMusic(servicesCard),
+  'spotify/tools': needMusic(musicHousekeepingCard),
+  'gigs/booked': gigsCard,
+  'gigs/radar': radarCard,
+  'gigs/artists': artistsCard,
+  'vinyl/preorders': purchasesCard,
+  'vinyl/shops': vinylCard,
+  'vinyl/releases': releasesCard,
+  'devices/enrolled': () => devicesCard() + enrolCard(),
+  'devices/tv': () => screensCard() + pairCard(),
+  'system/schedule': scheduleCard,
+  'system/logs': logCard,
+  'system/about': aboutTab,
+};
+
+function goRoute(nextSec, nextSub = null) {
+  const sec = SECTIONS[nextSec] ? nextSec : 'appearance';
+  const tabs = SECTIONS[sec].tabs;
+  section = sec;
+  subtab = nextSub && tabs.some(t => t[0] === nextSub) ? nextSub : tabs[0][0];
+  editing = null;
+  history.replaceState(null, '', `#${section}/${subtab}`);
+  render();
+}
+
 function render() {
   if (editing?.kind !== 'style') { syncStyles(cfg.appearance.styles, cfg.appearance.migrated_presets); applySpec(); }   // ends any live preview; picks up edits made elsewhere
-  $('#tabs').innerHTML = TABS.map(([id, label, icon]) => `<button role="tab" data-tab="${id}" aria-selected="${id === tab}"${id === 'maintenance' && needsAttention() ? ' class="has-attn"' : ''}>${ico(icon)}${esc(label)}</button>`).join('');
-  panel.innerHTML = { links: linksTab, projects: projectsTab, remote: remoteTab, widgets: () => shortcutsCard() + weatherCard() + binsCard() + notificationsCard() + pushCard() + googleCalendarCard() + diaryCard(), appearance: appearanceTab, profiles: profilesTab, navigation: navigationTab, music: () => gigsCard() + artistsCard() + releasesCard() + vinylCard() + purchasesCard() + radarCard(), listen: musicPageTab, news: newsTab, screens: () => screensCard() + pairCard() + devicesCard() + enrolCard(), maintenance: maintenanceTab, about: aboutTab }[tab]();
-  motion.phaseAll(panel);
+  const attn = needsAttention();
+  $('#tabs').innerHTML = NAV_GROUPS.map(g => `<div class="sx__group" data-group="${esc(g.id)}">
+    <div class="sx__group-label">${esc(g.label)}</div>
+    <div class="sx__group-list">${g.sections.map(id => {
+      const s = SECTIONS[id];
+      return `<button type="button" role="tab" data-sec="${id}" aria-selected="${id === section}"${id === 'system' && attn ? ' class="has-attn"' : ''}>${ico(s.icon)}<span>${esc(s.label)}</span></button>`;
+    }).join('')}</div></div>`).join('');
+  const jump = $('#section-jump');
+  if (jump) {
+    jump.innerHTML = NAV_GROUPS.map(g => `<optgroup label="${esc(g.label)}">${g.sections.map(id =>
+      `<option value="${id}"${id === section ? ' selected' : ''}>${esc(SECTIONS[id].label)}</option>`).join('')}</optgroup>`).join('');
+  }
+  const sec = SECTIONS[section];
+  if (!sec.tabs.some(t => t[0] === subtab)) subtab = sec.tabs[0][0];
+  const ctx = section === 'profiles' ? profileContextBar() : '';
+  const body = VIEWS[`${section}/${subtab}`]();
+  panel.innerHTML = `<div class="sx__head">
+      <h1 class="sx__title">${esc(sec.label)}</h1>
+      <nav class="sx__subtabs" role="tablist" aria-label="${esc(sec.label)} tabs">
+        ${sec.tabs.map(([id, label]) => `<button type="button" role="tab" data-subtab="${id}" aria-selected="${id === subtab}"${section === 'system' && id === 'schedule' && attn ? ' class="has-attn"' : ''}>${esc(label)}</button>`).join('')}
+      </nav>
+    </div>
+    ${ctx}
+    <div class="sx__content">${body}</div>`;
+  motion.phaseAll($('.sx__content') || panel);
 }
 
 async function load() {
@@ -1228,9 +1393,20 @@ async function run(fn, ok) {
 
 // ---- events ---------------------------------------------------------------------------------------------------------
 $('#tabs').addEventListener('click', e => {
-  const b = e.target.closest('[data-tab]');
-  if (b) { tab = b.dataset.tab; editing = null; history.replaceState(null, '', `#${tab}`); render(); }
+  const b = e.target.closest('[data-sec]');
+  if (b) goRoute(b.dataset.sec);
 });
+$('#section-jump')?.addEventListener('change', e => {
+  goRoute(e.target.value);
+});
+addEventListener('hashchange', () => {
+  const [nextSec, nextSub] = parseRoute(location.hash);
+  if (nextSec !== section || nextSub !== subtab) { section = nextSec; subtab = nextSub; editing = null; render(); }
+});
+panel.addEventListener('invalid', e => {
+  const d = e.target.closest('details.nsec');
+  if (d && !d.open) d.open = true;
+}, true);
 
 panel.addEventListener('change', e => {
   const gpick = e.target.closest('input[name="gcal_pick"]');
@@ -1298,12 +1474,14 @@ panel.addEventListener('change', e => {
   }
   const pf = e.target.closest('[data-form="profile"]');
   if (pf && profDraft) {
-    profDraft.header = {
-      show_host: on(pf, 'show_host'),
-      show_readout: on(pf, 'show_readout'),
-      show_volume: on(pf, 'show_volume'),
-      show_bookmarks: on(pf, 'show_bookmarks'),
-    };
+    if (pf.elements.show_host) {
+      profDraft.header = {
+        show_host: on(pf, 'show_host'),
+        show_readout: on(pf, 'show_readout'),
+        show_volume: on(pf, 'show_volume'),
+        show_bookmarks: on(pf, 'show_bookmarks'),
+      };
+    }
     if (pf.elements.show_monitoring_card) profDraft.home.show_monitoring_card = on(pf, 'show_monitoring_card');
     if (pf.elements.look_sync_group) profDraft.look_sync_group = val(pf, 'look_sync_group');
     return;
@@ -1322,6 +1500,12 @@ panel.addEventListener('input', e => {
   }
   const lq = e.target.closest('[data-log-q]');
   if (lq) { clearTimeout(logTimer); logTimer = setTimeout(() => { logf.q = lq.value.trim(); paintMaint().catch(err => toast(err.message)); }, 300); return; }
+  const secName = e.target.closest('[data-sec] [name="s_name"]');
+  if (secName) {
+    const t = $('[data-sec-title]', secName.closest('[data-sec]'));
+    if (t) t.textContent = secName.value.trim() || 'New section';
+    return;
+  }
   const box = e.target.closest('[data-artist-filter]');
   if (!box) return;
   const q = box.value.trim().toLowerCase();
@@ -1331,11 +1515,18 @@ panel.addEventListener('input', e => {
 panel.addEventListener('focusin', e => { if (e.target.matches('[data-select-all]')) e.target.select(); });
 
 panel.addEventListener('click', e => {
+  const sub = e.target.closest('[data-subtab]');
+  if (sub && !sub.dataset.do) { goRoute(section, sub.dataset.subtab); return; }
   const b = e.target.closest('[data-do]');
   if (!b) return;
   const d = b.dataset;
   switch (b.dataset.do) {
     case 'cancel': editing = null; render(); break;
+    case 'goto-subtab': goRoute(d.section || section, d.subtab); break;
+    case 'prof-to-nav':
+      navScope = `profile:${d.id}`;
+      goRoute('navigation', 'pages');
+      break;
     case 'use-theme': {
       setTheme(d.id, cfg.appearance.styles); pushLookSync(); render();
       const g = activeSyncGroup();
@@ -1358,6 +1549,8 @@ panel.addEventListener('click', e => {
       const base = stylesForFamily(curFam).find(x => x.id === d.from) || stylesForFamily(curFam)[0];
       const seed = structuredClone(base);
       seed.id = ''; seed.name = ''; seed.family = curFam;
+      section = 'appearance'; subtab = 'styles';
+      history.replaceState(null, '', `#${section}/${subtab}`);
       editing = { kind: 'style', id: 'new', seed };
       render(); $('[data-form="style"] [name=name]')?.focus(); previewStyle($('[data-form="style"]')); break;
     }
@@ -1368,8 +1561,8 @@ panel.addEventListener('click', e => {
     }
     case 'tok-reset': { const c = b.closest('.tok'); delete c.dataset.set; delete c.dataset.v; previewStyle(b.closest('form')); break; }
     case 'tok-reset-all': { const f = b.closest('form'); $$('.tok[data-set]', f).forEach(c => { delete c.dataset.set; delete c.dataset.v; }); previewStyle(f); break; }
-    case 'edit-style': editing = { kind: 'style', id: d.id }; render(); previewStyle($('[data-form="style"]')); break;
-    case 'copy-style': { const s = cfg.appearance.styles.find(x => x.id === d.id); editing = { kind: 'style', id: 'new', seed: { ...structuredClone(s), id: '', name: `${s.name} copy`.slice(0, 40) } }; render(); previewStyle($('[data-form="style"]')); break; }
+    case 'edit-style': section = 'appearance'; subtab = 'styles'; history.replaceState(null, '', `#${section}/${subtab}`); editing = { kind: 'style', id: d.id }; render(); previewStyle($('[data-form="style"]')); break;
+    case 'copy-style': { const s = cfg.appearance.styles.find(x => x.id === d.id); section = 'appearance'; subtab = 'styles'; history.replaceState(null, '', `#${section}/${subtab}`); editing = { kind: 'style', id: 'new', seed: { ...structuredClone(s), id: '', name: `${s.name} copy`.slice(0, 40) } }; render(); previewStyle($('[data-form="style"]')); break; }
     case 'delete-style': if (confirm(`Delete the “${d.name}” style? Any device using it goes back to Standard.`)) run(() => api.del(`/api/owner/appearance/styles/${d.id}`), 'Style deleted'); break;
     case 'panel-reset': { const f = b.closest('form'); f.elements[`${d.half}_panel`].value = baseOf(f.elements.family.value, d.half).panel; previewStyle(f); break; }
     case 'bg-remove': { const f = b.closest('form'); f.elements[`${d.half}_bg_file`].value = ''; $('.bgpick__thumb', b.closest('[data-half]')).innerHTML = '<span>None</span>'; b.hidden = true; previewStyle(f); break; }
@@ -1392,6 +1585,18 @@ panel.addEventListener('click', e => {
     case 'pin-project': run(() => api.post(`/api/owner/projects/${d.id}/pin`, { pinned: d.to === 'true' }), d.to === 'true' ? 'Pinned' : 'Unpinned'); break;
     case 'new-gig': editing = { kind: 'gig', id: 'new' }; render(); $('[data-form="gig"] input')?.focus(); break;
     case 'edit-gig': editing = { kind: 'gig', id: Number(d.id) }; render(); break;
+    case 'dup-gig': {
+      const gid = Number(d.id), f = b.closest('[data-form="gig"]');
+      const src = f
+        ? { artist: val(f, 'artist'), date: val(f, 'date'), venue: val(f, 'venue'), city: val(f, 'city'), doors: val(f, 'doors'), ticket_url: val(f, 'ticket_url'), notes: val(f, 'notes') }
+        : extras.gigs.find(x => x.id === gid);
+      if (!src) break;
+      editing = { kind: 'gig', id: 'new', afterId: gid, seed: { ...src, id: '' } };
+      render();
+      const inp = $('[data-form="gig"] input[name="artist"]');
+      inp?.focus(); inp?.select();
+      break;
+    }
     case 'edit-preorder': editing = { kind: 'preorder', id: Number(d.id) }; render(); break;
     case 'delete-gig': if (confirm(`Delete the ${d.name} gig?`)) run(() => api.del(`/api/owner/gigs/${d.id}`), 'Gig deleted'); break;
     case 'remove-artist': if (confirm(`Stop following ${d.name}? Their found items will disappear.`)) run(() => api.del(`/api/owner/artists/${d.id}`), 'Removed'); break;
@@ -1436,6 +1641,7 @@ panel.addEventListener('click', e => {
       break;
     }
     case 'move-sec': {
+      e.preventDefault(); e.stopPropagation();
       const sec = b.closest('[data-sec]'), other = Number(d.d) < 0 ? sec.previousElementSibling : sec.nextElementSibling;
       if (other) { Number(d.d) < 0 ? other.before(sec) : other.after(sec); renumberSections(); }
       break;
@@ -1447,7 +1653,7 @@ panel.addEventListener('click', e => {
       break;
     }
     case 'add-sec': {
-      $('#nsecs').insertAdjacentHTML('beforeend', sectionBlock({ name: '', enabled: true, front: true, keep_days: 30, feeds: [], include: [], exclude: [] }, 1, 1));
+      $('#nsecs').insertAdjacentHTML('beforeend', sectionBlock({ name: '', enabled: true, front: true, keep_days: 30, feeds: [], include: [], exclude: [] }, 1, 1, true));
       renumberSections(); $('#nsecs [data-sec]:last-child [name=s_name]')?.focus();
       break;
     }
@@ -1619,14 +1825,21 @@ panel.addEventListener('submit', e => {
     run(async () => {
       const created = await api.post('/api/owner/profiles', { name, template });
       profSel = created.id; profDraft = null;
+      section = 'profiles'; subtab = 'layout';
+      history.replaceState(null, '', `#${section}/${subtab}`);
     }, 'Profile created');
   } else if (kind === 'profile') {
     const p = ensureDraft();
     const body = {
       name: p.name, rail: p.rail,
-      header: { show_host: on(f, 'show_host'), show_readout: on(f, 'show_readout'), show_volume: on(f, 'show_volume'), show_bookmarks: on(f, 'show_bookmarks') },
-      home: { rows: p.home.rows.map(r => ({ height: Number(r.height) || 1, cards: r.cards.map(c => ({ id: c.id, span: Number(c.span) || 0 })) })), show_monitoring_card: f.elements.show_monitoring_card ? on(f, 'show_monitoring_card') : p.home.show_monitoring_card },
-      look_sync_group: val(f, 'look_sync_group'),
+      header: f.elements.show_host
+        ? { show_host: on(f, 'show_host'), show_readout: on(f, 'show_readout'), show_volume: on(f, 'show_volume'), show_bookmarks: on(f, 'show_bookmarks') }
+        : { ...p.header },
+      home: {
+        rows: p.home.rows.map(r => ({ height: Number(r.height) || 1, cards: r.cards.map(c => ({ id: c.id, span: Number(c.span) || 0 })) })),
+        show_monitoring_card: f.elements.show_monitoring_card ? on(f, 'show_monitoring_card') : p.home.show_monitoring_card,
+      },
+      look_sync_group: f.elements.look_sync_group ? val(f, 'look_sync_group') : (p.look_sync_group || ''),
     };
     run(async () => { await api.put(`/api/owner/profiles/${encodeURIComponent(p.id)}`, body); profDraft = null; }, 'Profile saved');
   } else if (kind === 'navigation') {
@@ -1780,18 +1993,18 @@ api.subscribe(() => {
       $$('[data-status]').forEach(el => { const w = live[el.dataset.status]; if (w) el.outerHTML = statusLine(w, el.dataset.status, el.dataset.label || ''); });
       if (!hostLook()) {
         liveState = s;
-        if (syncFromProfile(s.profile) || (s.profile?.look_sync_group && tab === 'appearance' && !editing)) render();
+        if (syncFromProfile(s.profile) || (s.profile?.look_sync_group && section === 'appearance' && !editing)) render();
       }
-      if (tab === 'maintenance') await paintMaint();
+      if (section === 'system') await paintMaint();
     } catch { /* transient */ }
   }, 500);
 }, () => {});
 
 // The device's look changed on the dashboard (or another tab): theme.js has applied it; the Appearance tab shows the
 // current choice, so it redraws (not while a custom theme is open in the editor).
-document.addEventListener('theme:change', () => { if (tab === 'appearance' && !editing) render(); });
+document.addEventListener('theme:change', () => { if (section === 'appearance' && !editing) render(); });
 addEventListener('storage', e => {
-  if ((e.key === null || e.key === 'motion' || e.key === 'lc-overlay') && tab === 'appearance' && !editing) render();
+  if ((e.key === null || e.key === 'motion' || e.key === 'lc-overlay') && section === 'appearance' && !editing) render();
 });
 
 motion.init();

@@ -11,28 +11,51 @@ html[data-family="lcars"] .sx__top .hud { font: 500 15px var(--lc-font); letter-
 html[data-family="lcars"] .sx__top .btn { --lc-t: var(--lc-2); }
 
 /* ---- section list: LCARS keys, a rounded left end, the label right-aligned ---------------------------------------- */
-html[data-family="lcars"] .sx__tabs { gap: 5px; }
-html[data-family="lcars"] .sx__tabs button { --lc-t: var(--lc-2); justify-content: flex-end; gap: 10px; height: 40px; padding: 0 16px 0 14px;
-  border: 0; border-radius: 20px 4px 4px 20px; font: 500 15px/1 var(--lc-font); letter-spacing: .1em; color: var(--silver);
+html[data-family="lcars"] .sx__tabs { gap: 14px; }
+html[data-family="lcars"] .sx__group { gap: 4px; --lc-t: var(--lc-2); }
+html[data-family="lcars"] .sx__group[data-group="home"] { --lc-t: var(--lc-5); }
+html[data-family="lcars"] .sx__group[data-group="content"] { --lc-t: var(--lc-4); }
+html[data-family="lcars"] .sx__group[data-group="system"] { --lc-t: var(--lc-3); }
+html[data-family="lcars"] .sx__group-label {
+  padding: 0 6px 2px; text-align: right; font: 500 12px/1 var(--lc-font); letter-spacing: .14em; color: var(--lc-t);
+}
+html[data-family="lcars"] .sx__group-list { gap: 4px; }
+html[data-family="lcars"] .sx__tabs button { justify-content: flex-end; gap: 10px; height: 34px; padding: 0 14px 0 12px;
+  border: 0; border-radius: 17px 4px 4px 17px; font: 500 14px/1 var(--lc-font); letter-spacing: .09em; color: var(--silver);
   background: color-mix(in srgb, var(--lc-t) 12%, transparent); transition: background-color .2s, transform .12s; }   /* no color fade: see settings.css */
-html[data-family="lcars"] .sx__tabs button .i { order: 1; width: 17px; height: 17px; color: var(--lc-t); }
-html[data-family="lcars"] .sx__tabs button:nth-child(6n+2) { --lc-t: var(--lc-5); }
-html[data-family="lcars"] .sx__tabs button:nth-child(6n+3) { --lc-t: var(--lc-4); }
-html[data-family="lcars"] .sx__tabs button:nth-child(6n+4) { --lc-t: var(--lc-3); }
-html[data-family="lcars"] .sx__tabs button:nth-child(6n+5) { --lc-t: var(--lc-1); }
-html[data-family="lcars"] .sx__tabs button:nth-child(6n+6) { --lc-t: var(--lc-6); }
+html[data-family="lcars"] .sx__tabs button .i { order: 1; width: 16px; height: 16px; color: var(--lc-t); }
 html[data-family="lcars"] .sx__tabs button:hover { color: var(--silver-hi); background: color-mix(in srgb, var(--lc-t) 26%, transparent); }
 html[data-family="lcars"] .sx__tabs button[aria-selected="true"] { color: var(--lc-on); background: var(--lc-t); }
 html[data-family="lcars"] .sx__tabs button[aria-selected="true"] .i { color: var(--lc-on); }
 html[data-family="lcars"] .sx__tabs button:active { transform: scale(.97); }
 html[data-family="lcars"] .sx__tabs button.has-attn::after { order: -1; margin: 0 auto 0 0; background: var(--lc-red); box-shadow: none; }
 
+/* ---- section header, sub-tabs & profile bar ----------------------------------------------------------------------- */
+html[data-family="lcars"] .sx__head { border-bottom-color: color-mix(in srgb, var(--lc-2) 30%, var(--edge)); padding-bottom: 10px; }
+html[data-family="lcars"] .sx__title { font: 500 22px/1.1 var(--lc-font); letter-spacing: .1em; text-transform: uppercase; color: var(--lc-2); }
+html[data-family="lcars"] .sx__subtabs { gap: 6px; margin-bottom: 0; }
+html[data-family="lcars"] .sx__subtabs button {
+  height: 30px; padding: 0 14px; border: 0; border-radius: 999px;
+  font: 500 13.5px/1 var(--lc-font); letter-spacing: .09em; color: var(--silver);
+  background: color-mix(in srgb, var(--lc-2) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lc-2) 30%, transparent);
+}
+html[data-family="lcars"] .sx__subtabs button:hover { color: var(--silver-hi); background: color-mix(in srgb, var(--lc-2) 24%, transparent); }
+html[data-family="lcars"] .sx__subtabs button[aria-selected="true"] { color: var(--lc-on); background: var(--lc-2); box-shadow: none; }
+html[data-family="lcars"] .sx__subtabs button.has-attn::after { background: var(--lc-red); box-shadow: none; }
+html[data-family="lcars"] .sx__ctx { border: 0; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--edge); }
+html[data-family="lcars"] .sx-fold { border: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--edge); }
+html[data-family="lcars"] .sx-fold summary { font: 500 13px var(--lc-font); letter-spacing: .1em; color: var(--lc-c, var(--lc-2)); }
+html[data-family="lcars"] .sx-fold summary::before { color: var(--lc-c, var(--lc-2)); }
+html[data-family="lcars"] .nsec { border: 0; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--edge); overflow: hidden; }
+html[data-family="lcars"] .nsec__summary-main::before { color: var(--lc-c, var(--lc-2)); }
+
 /* ---- cards: a colour each, the title then a fading rule to the tools ---------------------------------------------- */
 html[data-family="lcars"] .sx__card { --lc-c: var(--lc-2); }
-html[data-family="lcars"] .sx__panel > .sx__card:nth-child(5n+2) { --lc-c: var(--lc-5); }
-html[data-family="lcars"] .sx__panel > .sx__card:nth-child(5n+3) { --lc-c: var(--lc-3); }
-html[data-family="lcars"] .sx__panel > .sx__card:nth-child(5n+4) { --lc-c: var(--lc-1); }
-html[data-family="lcars"] .sx__panel > .sx__card:nth-child(5n+5) { --lc-c: var(--lc-4); }
+html[data-family="lcars"] .sx__content > .sx__card:nth-child(5n+2) { --lc-c: var(--lc-5); }
+html[data-family="lcars"] .sx__content > .sx__card:nth-child(5n+3) { --lc-c: var(--lc-3); }
+html[data-family="lcars"] .sx__content > .sx__card:nth-child(5n+4) { --lc-c: var(--lc-1); }
+html[data-family="lcars"] .sx__content > .sx__card:nth-child(5n+5) { --lc-c: var(--lc-4); }
 html[data-family="lcars"] .sx__card .card__head { gap: 12px; }
 html[data-family="lcars"] .sx__card .card__tools { flex: 1; justify-content: flex-end; }
 html[data-family="lcars"] .sx__card .card__tools::before { content: ""; flex: 1; min-width: 12px; height: 1px; order: -1;
@@ -94,6 +117,6 @@ html[data-family="lcars"] .logrow pre { border: 0; border-radius: 6px; }
 
 /* ---- phones: the section list is a row of pills ------------------------------------------------------------------- */
 @media (max-width: 860px) {
-  html[data-family="lcars"] .sx__tabs button { height: 34px; border-radius: 999px; padding: 0 14px 0 12px; font-size: 14px; }
-  html[data-family="lcars"] .sx__tabs button .i { order: 0; }
+  html[data-family="lcars"] .sx__jump { font: 500 15px/1.2 var(--lc-font); letter-spacing: .06em; }
+  html[data-family="lcars"] .sx__head { padding-bottom: 8px; }
 }

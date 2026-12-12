@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 # values that are already present, so the blanks above win over the real .env.
 from app import auth, coverart, db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.widgets import releases  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -36,6 +37,14 @@ def _no_real_cover_art(monkeypatch):
     async def _no_art(_mbid):
         return None
     monkeypatch.setattr(coverart.client, "front_thumb", _no_art)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_wikipedia(monkeypatch):
+    """Never hit live Wikipedia from a test when releases.widget.fetch() runs directly."""
+    async def _no_wiki(*_args, **_kwargs):
+        return None
+    monkeypatch.setattr(releases, "fetch_wikipedia_releases", _no_wiki)
 
 
 @pytest.fixture(scope="session")

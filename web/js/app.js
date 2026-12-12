@@ -439,7 +439,7 @@ function renderShortcuts() {
   // for the four in the bar.
   const tile = (s, i, top = false) => `<a class="bm${top ? ' bm--top' : ''}" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" title="${esc(s.label ? `${s.label}\n${s.url}` : s.url)}" style="--d:${80 + i * 22}ms">${scIcon(s)}<span><b>${esc(s.label || hostOf(s.url))}</b><small>${esc(hostOf(s.url))}</small></span></a>`;
   bar.innerHTML = `<div class="bmbar__list">${top.map((s, i) => tile(s, i, true)).join('')}${rest.map((s, i) => tile(s, i)).join('')}</div>`
-    + '<a class="bmbar__edit" href="/settings#widgets">Edit in Settings</a>';
+    + '<a class="bmbar__edit" href="/settings#navigation/bookmarks">Edit in Settings</a>';
 }
 /** Desktop: hang an open drop-down (Bookmarks, Style) from its button. Its columns are the button's width, and each
  *  holds as many tiles as fit between the button and the bottom of the screen. Measured in screen pixels and divided
@@ -891,7 +891,7 @@ function renderStyles() {
   const baseI = THEMES.length;
   const styleTiles = styleItems.map((s, i) => `<button class="bm" type="button" role="menuitemradio" aria-checked="${s.key === curStyle}" data-use-style="${esc(s.key)}" style="--d:${80 + (baseI + i) * 22}ms">${styleSwatch(s, curFam)}<span><b>${esc(s.name)}</b></span></button>`);
   styleBar.innerHTML = `<div class="bmbar__list" role="menu" aria-label="Theme">${themeTiles.join('')}<div class="stylebar__sep" role="separator"></div>${styleTiles.join('')}</div>`
-    + '<a class="bmbar__edit" href="/settings#appearance">Customise</a>';
+    + '<a class="bmbar__edit" href="/settings#appearance/styles">Customise</a>';
 }
 /** Open/close the Style panel (no argument: toggle). It's drawn afresh on each open, so the lit theme is current. */
 function styles(on, now = false) {

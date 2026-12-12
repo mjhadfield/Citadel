@@ -1077,3 +1077,189 @@ def test_a_blocked_store_is_reported_once_then_checked_quietly_each_week_until_i
     out = run(vinyl.widget.fetch(s))
     assert out["errors"] == [] and out["resting"] == [] and "/metal/preorders/" in juno_asks()
     assert db.get_settings(vinyl.REST_KEY) == {}
+
+
+# ======================================================= Backstage Rock Shop, Svart Records, Plastic Head
+
+def test_backstage_rock_shop_matches_vendor_and_comma_editions(monkeypatch):
+    content.add_artist("Children of Bodom")
+    backstage = next(s for s in vinyl.DEFAULT_SHOPS if s["id"] == "backstage-rock-shop")
+    assert backstage["enabled"] and backstage["collection"] == "children-of-bodom"
+    products = [
+        {**prod("A Chapter Called Children of Bodom – The Final Show in Helsinki Ice Hall 2019, Black 2LP Vinyl", ptype="Vinyl", price="34.90"),
+         "vendor": "Children of Bodom"},
+        {**prod("Follow The Reaper, Ltd Blue Vinyl", ptype="Vinyl", price="29.90"),
+         "vendor": "Children of Bodom"},
+        {**prod("Blooddrunk, Jewel Case CD", ptype="CD", price="15.90"),
+         "vendor": "Children of Bodom"},
+        {**prod("Death Wants You, T-Shirt", ptype="T-Shirt", price="25.00"),
+         "vendor": "Children of Bodom"},
+    ]
+    patch_http(monkeypatch, vinyl, shop_routes({"www.backstagerockshop.com": products}, currency="EUR"))
+    out = run(vinyl.widget.fetch(with_shops(backstage)))
+    assert out["stores"] == 1 and out["found"] == 2
+    by_title = {i["title"]: i for i in content.list_items("vinyl")["items"]}
+    assert set(by_title) == {"A Chapter Called Children of Bodom – The Final Show in Helsinki Ice Hall 2019", "Follow The Reaper"}
+    assert by_title["Follow The Reaper"]["meta"]["editions"][0]["name"] == "Ltd Blue Vinyl"
+    assert by_title["Follow The Reaper"]["meta"]["price"] == "€29.90"
+
+
+SVART_HTML = """<html><body>
+<div class="product_container_inner">
+  <a href="/en/product/children-of-bodom-follow-the-reaper/15099">
+    <div class="product_container_image"><img data-src="/pictures/thumbs240b/cob-ftr.jpg" src="/media/kuvatulossa.png"/></div>
+    <p class="product_container_format">Children of Bodom<br/>Pre-order item - release date March 25</p>
+    <p class="product_container_name">Children of Bodom - Follow The Reaper</p>
+  </a>
+  <div class="price">From 29,90 €</div>
+</div>
+<div class="product_container_inner">
+  <a href="/en/product/arckanum-fenris-kindir/15074">
+    <div class="product_container_image"><img data-src="/media/kuvatulossa.png" src="/media/kuvatulossa.png"/></div>
+    <p class="product_container_format">Arckanum<br/>Pre-order item - release date April 2, 2027</p>
+    <p class="product_container_name">Arckanum - Fenris Kindir</p>
+  </a>
+  <div class="price">26,00 €</div>
+</div>
+<div class="product_container_inner">
+  <a href="/en/product/children-of-bodom-t-shirt/15010">
+    <p class="product_container_format">Children of Bodom<br/>Pre-order item - release date March 25</p>
+    <p class="product_container_name">Children of Bodom - Reaper T-Shirt</p>
+  </a>
+  <div class="price">25,00 €</div>
+</div>
+<div class="product_container_inner">
+  <a href="/en/product/children-of-bodom-hatebreeder-cd/15011">
+    <p class="product_container_format">Children of Bodom<br/>Pre-order item - release date March 25</p>
+    <p class="product_container_name">Children of Bodom - Hatebreeder CD</p>
+  </a>
+  <div class="price">15,00 €</div>
+</div>
+<div class="product_container_inner">
+  <a href="/en/product/gojira-magma/15012">
+    <p class="product_container_format">Gojira<br/>LP</p>
+    <p class="product_container_name">Gojira - Magma</p>
+  </a>
+  <div class="price">28,00 €</div>
+</div>
+</body></html>"""
+
+
+def test_svart_records_parses_preorders_dates_and_throttles_daily(monkeypatch):
+    dec = date(2026, 12, 4)
+    assert vinyl.svart_date("Pre-order item - release date April 2, 2027", dec) == "2027-04-02"
+    assert vinyl.svart_date("Pre-order item - release date March 25", dec) == "2027-03-25"
+    assert vinyl.svart_date("Pre-order item - release date December 18", dec) == "2026-12-18"
+
+    prods, total = vinyl.parse_svart_page(SVART_HTML, dec)
+    assert total == 5 and len(prods) == 2
+    assert prods[0]["_artist"] == "Children of Bodom" and prods[0]["_album"] == "Follow The Reaper"
+    assert prods[0]["images"] == [{"src": "https://www.svartrecords.com/pictures/thumbs240b/cob-ftr.jpg"}]
+    assert prods[1]["images"] == []                                                       # placeholder skipped
+
+    content.add_artist("Children of Bodom")
+    svart = next(s for s in vinyl.DEFAULT_SHOPS if s["id"] == "svart-records")
+    seen = []
+    routes = {"https://www.svartrecords.com/robots.txt": httpx.Response(200, text=""),
+              "https://www.svartrecords.com/en/": httpx.Response(200, text=SVART_HTML)}
+    patch_http(monkeypatch, vinyl, counting(routes, seen))
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(vinyl, "time", SimpleNamespace(time=lambda: clock["now"]))
+    monkeypatch.setattr(vinyl.db, "cache_get", lambda widget: {"data": None})
+    out = run(vinyl.widget.fetch(with_shops(svart)))
+    assert out["stores"] == 1 and out["found"] == 1
+    assert [i["title"] for i in content.list_items("vinyl")["items"]] == ["Follow The Reaper"]
+
+    monkeypatch.setattr(vinyl.db, "cache_get", lambda widget: {"data": out})
+    clock["now"] += 12 * 3600
+    before = len(seen)
+    run(vinyl.widget.fetch(with_shops(svart)))
+    assert len(seen) == before                                                            # 24h throttle skips second 12h run
+
+    res = run(vinyl.check_shop("https://www.svartrecords.com", "", "svart"))
+    assert res["ok"] and res["products"] == 5 and res["vinyl_preorders"] == 2 and res["currency"] == "EUR"
+
+    patch_http(monkeypatch, vinyl, {"https://www.svartrecords.com/robots.txt": httpx.Response(200, text=""),
+                                    "https://www.svartrecords.com/en/": httpx.Response(200, text="<html>empty</html>")})
+    async def empty_svart():
+        async with httpx.AsyncClient() as c:
+            return await vinyl.fetch_svart(c, svart, today=dec)
+    with pytest.raises(RuntimeError, match="layout changed"):
+        run(empty_svart())
+
+
+def _ph_html(page: int, total_pages: int, items_html: str) -> str:
+    return (
+        f'<html><body><form action="/music/pre-orders" method="post">'
+        f'<input type="hidden" name="__VIEWSTATE" value="vs{page}"/>'
+        f'<input type="hidden" name="ctl00$newsearch" value=""/>'
+        f'<select name="ctl00$ContentPlaceHolder1$DropDownListSort"><option selected="selected" value=""></option><option value="LATEST">LATEST</option></select>'
+        f'<span id="ctl00_ContentPlaceHolder1_lblTotalPages">{total_pages}</span>'
+        f'{items_html}</form></body></html>'
+    )
+
+
+PH_P1 = _ph_html(1, 2, """
+<div class="cat-item"><div class="cat-image"><img src="https://www.plastichead.com/cat_images/large/COB1.jpg"/></div>
+  <div class="cat-meta"><div class="artist">CHILDREN OF BODOM</div><div class="title">FOLLOW THE REAPER (LP)</div>
+  <div class="format"><span>Vinyl LP</span></div><div class="supplier"><span>(SPINEFARM)</span></div>
+  <div class="price"><span class="amount">£28.00</span></div><div class="cat-link"><a href="/cob-ftr">PRE-ORDER</a></div></div></div>
+<div class="cat-item"><div class="cat-image"><img src="https://www.plastichead.com/cat_images/large/COB2.jpg"/></div>
+  <div class="cat-meta"><div class="artist">CHILDREN OF BODOM</div><div class="title">HATEBREEDER</div>
+  <div class="format"><span>Compact Disc</span></div><div class="supplier"><span>(SPINEFARM)</span></div>
+  <div class="price"><span class="amount">£12.00</span></div><div class="cat-link"><a href="/cob-hb">PRE-ORDER</a></div></div></div>
+""")
+PH_P2 = _ph_html(2, 2, """
+<div class="cat-item"><div class="cat-image"><img src="https://www.plastichead.com/cat_images/large/GOJ1.jpg"/></div>
+  <div class="cat-meta"><div class="artist">GOJIRA</div><div class="title">MAGMA (CLEAR VINYL)</div>
+  <div class="format"><span>Vinyl LP</span></div><div class="supplier"><span>(ROADRUNNER)</span></div>
+  <div class="price"><span class="amount">£29.50</span></div><div class="cat-link"><a href="/goj-magma">PRE-ORDER</a></div></div></div>
+""")
+
+
+def test_plastic_head_parses_latest_pages_and_throttles_daily(monkeypatch):
+    prods, total = vinyl.parse_plastichead_page(PH_P1)
+    assert total == 2 and len(prods) == 2
+    assert vinyl.is_vinyl(prods[0]) and not vinyl.is_vinyl(prods[1])
+    assert prods[0]["_label"] == "SPINEFARM" and prods[0]["_url"] == "https://www.plastichead.com/cob-ftr"
+
+    content.add_artist("Children of Bodom"); content.add_artist("Gojira")
+    ph = next(s for s in vinyl.DEFAULT_SHOPS if s["id"] == "plastic-head")
+    posts = []
+    def ph_handler(req):
+        if req.method == "GET":
+            return httpx.Response(200, text=PH_P1)
+        body = req.content.decode("utf-8")
+        posts.append(body)
+        return httpx.Response(200, text=PH_P2 if "butNextPageTop" in body else PH_P1)
+
+    routes = {"https://www.plastichead.com/robots.txt": httpx.Response(404), "https://www.plastichead.com/music/pre-orders": ph_handler}
+    patch_http(monkeypatch, vinyl, routes)
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(vinyl, "time", SimpleNamespace(time=lambda: clock["now"]))
+    monkeypatch.setattr(vinyl.db, "cache_get", lambda widget: {"data": None})
+    out = run(vinyl.widget.fetch(with_shops(ph)))
+    assert out["stores"] == 1 and out["found"] == 2
+    assert len(posts) == 2 and "DropDownListSort=LATEST" in posts[0] and "butNextPageTop=NEXT+PAGE" in posts[1]
+    assert {i["artist"] for i in content.list_items("vinyl")["items"]} == {"Children of Bodom", "Gojira"}
+
+    monkeypatch.setattr(vinyl.db, "cache_get", lambda widget: {"data": out})
+    clock["now"] += 12 * 3600
+    before = len(posts)
+    run(vinyl.widget.fetch(with_shops(ph)))
+    assert len(posts) == before                                                           # 24h throttle skips second 12h run
+
+    res = run(vinyl.check_shop("https://www.plastichead.com", "", "plastichead"))
+    assert res["ok"] and res["products"] == 2 and res["vinyl_preorders"] == 1 and res["currency"] == "GBP"
+
+
+def test_new_store_kinds_validate_in_settings_and_check_endpoint(owner_client, monkeypatch):
+    async def fake(url, collection, kind="shopify"):
+        return {"ok": True, "kind": kind, "collection": collection, "products": 1, "vinyl_preorders": 1, "currency": "EUR", "sample": ["x"], "note": ""}
+    monkeypatch.setattr(vinyl, "check_shop", fake)
+    assert owner_client.post("/api/owner/shops/check", json={"url": "https://www.svartrecords.com", "collection": "", "kind": "svart"}).status_code == 200
+    assert owner_client.post("/api/owner/shops/check", json={"url": "https://www.plastichead.com", "collection": "", "kind": "plastichead"}).status_code == 200
+    for bad in ({"name": "Svart", "url": "https://evil.example", "kind": "svart"},
+                {"name": "PH", "url": "https://evil.example", "kind": "plastichead"}):
+        with pytest.raises(ValueError):
+            vinyl.widget.merge_settings({}, {"shops": [bad]})
