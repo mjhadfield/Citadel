@@ -22,6 +22,20 @@ const root = document.documentElement;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const aliveFamily = () => root.dataset.family === 'lcars' || root.dataset.family === 'borg';
 
+/** Desktop wallpapers (?wall): hold still while a game has the graphics card. Told each reading of Gaming's card (every 2 s).
+    Power tells a game from the desktop; "percent" doesn't, as an idle card slows its clock and still reads up to 80 %.
+    Two heavy readings (4 s) stop the page, and five light ones (10 s) start it again, so a loading screen doesn't. */
+let resting = false, loadTicks = 0;
+export function noteLoad(gpu) {
+  if (!gpu?.power_w || !gpu.power_limit_w) return;
+  const share = gpu.power_w / gpu.power_limit_w;
+  loadTicks = (resting ? share < .5 : share >= .6) ? loadTicks + 1 : 0;
+  if (loadTicks < (resting ? 5 : 2)) return;
+  resting = !resting;
+  loadTicks = 0;
+  apply();
+}
+
 /** This device's chosen level (what Settings shows), whatever the theme. */
 export function savedLevel() {
   let v = null;
@@ -34,8 +48,8 @@ export function saveLevel(l) {
   apply();
 }
 
-/** The level in force: the saved one, or off for reduced motion and for Citadel. */
-const level = () => (reduced.matches || !aliveFamily() ? 'off' : savedLevel());
+/** The level in force: the saved one, or off for a resting wallpaper, reduced motion, and Citadel. */
+const level = () => (resting || reduced.matches || !aliveFamily() ? 'off' : savedLevel());
 export const isOn = id => LEVELS[level()].on.includes(id);
 
 function apply() {
@@ -367,6 +381,24 @@ function mountCascade(host) {
   const n = fam === 'borg' ? BORG_ROW : LCARS_ROW;
   const rows = Array.from({ length: 40 }, () => `<span${Math.random() < .06 ? ' class="is-hi"' : ''}>${n()}</span>`).join('');
   host.insertAdjacentHTML('beforeend', `<div class="mx-railnums" data-family="${fam}" aria-hidden="true"><div>${rows}${rows}</div></div>`);
+}
+
+/** Desktop wallpapers (?wall): step the endless loops, and the readout's cues (constant while a game runs), together from
+    one slow timer. Left to the browser, a single breathing dot redraws the screen on every refresh, all day (165 a second
+    on Gaming's left monitor), which made games stutter. While resting they stop altogether. Everything else that moves answers a click, so it keeps its speed. */
+const WALL_TICK = 100;
+export function slowLoops() {
+  let last = performance.now();
+  setInterval(() => {
+    const now = performance.now(), dt = now - last;
+    last = now;
+    if (document.hidden) return;
+    for (const a of document.getAnimations()) {
+      if (a.effect?.getTiming().iterations !== Infinity && !a.animationName?.endsWith('-cue')) continue;
+      if (a.playState !== 'paused') a.pause();
+      if (!resting) a.currentTime = (a.currentTime ?? 0) + dt;
+    }
+  }, WALL_TICK);
 }
 
 /** Start: put the level on the page and follow changes (reduced motion, the theme, another page saving a level). */

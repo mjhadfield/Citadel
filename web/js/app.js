@@ -652,9 +652,12 @@ function renderAll() {
 // (every screen ≤1500px), so the open Monitoring card froze. getClientRects() is empty only when it isn't rendered.
 const monVisible = () => ($('#monitoring')?.getClientRects().length ?? 1) > 0;
 async function pollMonitoring() {
-  if (!state || document.hidden || VIEWS.includes(location.hash.slice(1)) && location.hash !== '#home') return;   // the tile is on Home only
-  if (state.profile?.header?.show_readout === false && !monVisible()) return;
+  if (!state || document.hidden) return;
+  const away = VIEWS.includes(location.hash.slice(1)) && location.hash !== '#home';   // the tile is on Home only
+  if (!wall && (away || (state.profile?.header?.show_readout === false && !monVisible()))) return;
   try { monitoring = await api.get('/api/owner/monitoring'); } catch { /* keep the last good reading, don't blank the tile over one dropped request */ }
+  if (wall) motion.noteLoad(monitoring?.gpu);   // a wallpaper always reads it, to hold still while a game runs
+  if (away) return;
   if (monTicks++ % 15 === 0) pollMachines();
   if (monVisible()) renderCard('monitoring');
   renderReadout();
@@ -1308,6 +1311,7 @@ document.addEventListener('card:max', e => {
 
 // ---- boot -------------------------------------------------------------------------------------------------
 motion.init();
+if (wall) motion.slowLoops();
 await load();
 tickClock();
 tickUptimes();
