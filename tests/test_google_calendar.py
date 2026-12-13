@@ -245,14 +245,18 @@ def test_diary_widget_mixes_google_api_and_ical(monkeypatch):
     gcal.put_auth({"access_token": "ya29.mix-token-3333333333333333", "refresh_token": "1//0refresh-mix-333333333333333",
                    "expires_at": int(time.time()) + 3600, "expired": False})
 
+    today = datetime.now(config.TZ).date()
+    d1, d2, d3 = (today + timedelta(days=n) for n in (2, 3, 4))
+
     async def fake_google_fetch(start, end, ids, colour_mode="google"):
         return (
-            [{"date": "2026-12-03", "until": None, "time": "14:00", "end_time": "15:00", "all_day": False,
+            [{"date": d1.isoformat(), "until": None, "time": "14:00", "end_time": "15:00", "all_day": False,
               "title": "Google Event", "location": "", "cal": "Work", "colour": "#0b8043", "source": "google"}],
             [{"id": "work", "name": "Work", "colour": "#0b8043", "source": "google"}],
         )
 
-    ics = b"""BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:i1\r\nDTSTART;VALUE=DATE:20261204\r\nDTEND;VALUE=DATE:20261205\r\nSUMMARY:iCal Event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"""
+    ics = (f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:i1\r\nDTSTART;VALUE=DATE:{d2:%Y%m%d}\r\n"
+           f"DTEND;VALUE=DATE:{d3:%Y%m%d}\r\nSUMMARY:iCal Event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").encode()
 
     class FakeHttp:
         def __init__(self, *a, **kw): pass
