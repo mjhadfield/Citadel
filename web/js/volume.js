@@ -224,7 +224,7 @@ function init() {
 
   // kept fresh: a change from any device, a tab coming back, and now and then for the desktop widgets / GoXLR app
   api.subscribe(() => { if (!drag) refresh(); }, ok => { if (ok) refresh(); }, '/api/owner/events', ['volume']);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-  setInterval(() => { if (!document.hidden && !drag) refresh(); }, 30_000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && document.documentElement.dataset.gaming !== '1') refresh(); });
+  setInterval(() => { if (!document.hidden && !drag && document.documentElement.dataset.gaming !== '1') refresh(); }, 30_000);
   refresh();
 }

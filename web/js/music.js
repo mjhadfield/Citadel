@@ -93,8 +93,8 @@ async function boot() {
   if (selected) await loadPlaylist(selected, false);
   renderPanel();
   pollPlayer();
-  setInterval(tickProgress, 1000);
-  document.addEventListener('visibilitychange', () => { if (active && !document.hidden) pollPlayer(); });
+  setInterval(() => { if (document.documentElement.dataset.gaming !== '1') tickProgress(); }, 1000);
+  document.addEventListener('visibilitychange', () => { if (active && !document.hidden && document.documentElement.dataset.gaming !== '1') pollPlayer(); });
   // app.js's stream, shared (api.subscribe) — a second one per tab used up the browser's six connections to Citadel
   api.subscribe(e => { let d = {}; try { d = JSON.parse(e.data); } catch { /* fine */ } onMusicEvent(d.what); },
     ok => { if (!ok) streamDown = true; else if (streamDown) { streamDown = false; onMusicEvent('resync'); } }, '/api/owner/events', ['music']);

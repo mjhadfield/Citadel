@@ -44,14 +44,30 @@ export const del = path => request('DELETE', path);
 const DEFAULT_EVENTS = ['widget', 'projects', 'health', 'config'];
 const HIDDEN_GRACE = 15_000;                       // a quick look at another tab keeps the stream
 const streams = new Map();                         // url -> {es, subs, timer}
+let paused = false;
 
 function openStream(url, s) {
+  if (paused) return;
   const es = new EventSource(url);
   s.es = es;
   es.onopen = () => s.subs.forEach(x => x.onStatus(true));
   es.onerror = () => s.subs.forEach(x => x.onStatus(false));   // EventSource reconnects by itself (server sends retry: 3000)
   for (const x of s.subs) for (const name of x.names) es.addEventListener(name, x.onChange);
 }
+
+/** Pause or resume all shared event streams (used by Gaming Mode to stop background wakeups). */
+export function setPaused(on) {
+  paused = !!on;
+  for (const [url, s] of streams) {
+    clearTimeout(s.timer);
+    if (paused) {
+      if (s.es) { s.es.close(); s.es = null; }
+    } else if (!document.hidden && !s.es && s.subs.size) {
+      openStream(url, s);
+    }
+  }
+}
+export const isPaused = () => paused;
 
 export function subscribe(onChange, onStatus = () => {}, url = '/api/owner/events', names = DEFAULT_EVENTS) {
   // A page the dashboard frames (Settings) listens on the dashboard's stream instead of holding a connection of its
@@ -65,7 +81,7 @@ export function subscribe(onChange, onStatus = () => {}, url = '/api/owner/event
   if (s.es) {
     for (const name of names) s.es.addEventListener(name, onChange);
     if (s.es.readyState === EventSource.OPEN) onStatus(true);
-  } else if (!document.hidden) openStream(url, s);
+  } else if (!document.hidden && !paused) openStream(url, s);
   return () => { s.subs.delete(sub); for (const name of names) s.es?.removeEventListener(name, onChange); };
 }
 /** The dashboard's subscribe(), when this page is framed by it (same origin), else null. */
@@ -78,6 +94,6 @@ document.addEventListener('visibilitychange', () => {
   for (const [url, s] of streams) {
     clearTimeout(s.timer);
     if (document.hidden) s.timer = setTimeout(() => { s.es?.close(); s.es = null; }, HIDDEN_GRACE);
-    else if (!s.es) openStream(url, s);
+    else if (!s.es && !paused && s.subs.size) openStream(url, s);
   }
 });

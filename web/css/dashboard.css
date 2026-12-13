@@ -286,6 +286,13 @@ html[data-mode="day"] body .readout dd[data-heat="3"] { text-shadow: none; }    
   .stylebar .bmbar__edit { margin-top: 8px; }
 }
 .badge-role { display: inline-flex; align-items: center; gap: 6px; }
+.dot-toggle {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 6px; margin: -6px; border: 0; border-radius: 50%;
+  background: transparent; color: inherit; cursor: pointer;
+}
+.dot-toggle:hover .dot { transform: scale(1.25); }
+.dot-toggle:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 2px; }
 
 /* ---- GoXLR volume: Line out + Vinyl (volume.js), left of Day/Night ------------------------------------------------
    Each button is an upright slider: it fills from the bottom to the level (--vol), drag on it or wheel to set; muted,
@@ -1168,4 +1175,55 @@ html[data-hide-bookmarks] #shortcuts, html[data-hide-bookmarks] #bm-bar { displa
   html[data-family="citadel"][data-rail="right"] .frame-shell {
     mask: linear-gradient(135deg, transparent calc(var(--chamfer) * .7071), #000 0);
   }
+}
+
+/* ==========================================================================
+   Gaming Mode (html[data-gaming="1"]): minimal banner with live readout only
+   ========================================================================== */
+html[data-gaming="1"] *,
+html[data-gaming="1"] *::before,
+html[data-gaming="1"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+html[data-gaming="1"] .rail,
+html[data-gaming="1"] .tabbar,
+html[data-gaming="1"] .view,
+html[data-gaming="1"] #shortcuts,
+html[data-gaming="1"] #bm-bar,
+html[data-gaming="1"] #vol-group,
+html[data-gaming="1"] #vol-bar,
+html[data-gaming="1"] #look-group,
+html[data-gaming="1"] #style-bar,
+html[data-gaming="1"] #mu-bar,
+html[data-gaming="1"] #top-ctx,
+html[data-gaming="1"] .top__settings {
+  display: none !important;
+}
+html[data-gaming="1"] .shell {
+  grid-template-columns: 1fr !important;
+}
+html[data-gaming="1"] .main {
+  grid-column: 1 !important;
+  min-height: 100dvh;
+  overflow-x: clip;
+}
+html[data-gaming="1"] #readout {
+  display: flex !important;
+  cursor: default;
+}
+html[data-gaming="1"] #readout:hover {
+  background: transparent;
+}
+html[data-gaming="1"][data-family="lcars"][data-theme="lcars25"] .badge-role .dot--gaming {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--lc-on);
+}
+html[data-gaming="1"][data-family="lcars"][data-theme="lcars25"] .top::after {
+  left: 0;
+  right: calc(var(--lcb-cap-w) - 2px);
+}
+html[data-gaming="1"][data-family="lcars"][data-theme="lcars25"][data-rail="right"] .top::after {
+  left: calc(var(--lcb-cap-w) - 2px);
+  right: 0;
 }

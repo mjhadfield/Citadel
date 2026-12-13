@@ -129,6 +129,7 @@
 .dot--ok   { background: var(--ok);   box-shadow: 0 0 8px color-mix(in srgb, var(--ok) 70%, transparent); animation: pulse 3.4s ease-in-out infinite; }
 .dot--warn { background: var(--warn); box-shadow: 0 0 8px color-mix(in srgb, var(--warn) 60%, transparent); }
 .dot--bad  { background: var(--bad);  box-shadow: 0 0 8px color-mix(in srgb, var(--bad) 60%, transparent); }
+.dot--gaming { background: transparent; box-shadow: inset 0 0 0 2px var(--warn); }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 
 /* ---- Buttons ------------------------------------------------------------ */

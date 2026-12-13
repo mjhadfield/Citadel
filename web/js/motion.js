@@ -21,6 +21,13 @@ const KEY = 'motion';
 const root = document.documentElement;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const aliveFamily = () => root.dataset.family === 'lcars' || root.dataset.family === 'borg';
+let gaming = false;
+
+/** Force all motion off while Gaming Mode is active, restoring the saved level on exit. */
+export function setGaming(on) {
+  gaming = !!on;
+  apply();
+}
 
 /** Desktop wallpapers (?wall): hold still while a game has the graphics card. Told each reading of Gaming's card (every 2 s).
     Power tells a game from the desktop; "percent" doesn't, as an idle card slows its clock and still reads up to 80 %.
@@ -48,14 +55,20 @@ export function saveLevel(l) {
   apply();
 }
 
-/** The level in force: the saved one, or off for a resting wallpaper, reduced motion, and Citadel. */
-const level = () => (resting || reduced.matches || !aliveFamily() ? 'off' : savedLevel());
+/** The level in force: the saved one, or off for Gaming Mode, a resting wallpaper, reduced motion, and Citadel. */
+const level = () => (gaming || resting || reduced.matches || !aliveFamily() ? 'off' : savedLevel());
 export const isOn = id => LEVELS[level()].on.includes(id);
 
 function apply() {
   root.dataset.motion = level();
   for (const id of EFFECTS) root.classList.toggle(`mx-${id}`, isOn(id));
-  if (root.dataset.motion !== 'off') phaseAll();
+  if (root.dataset.motion === 'off') {
+    document.querySelectorAll('.mx-bar, .mx-railnums').forEach(el => el.remove());
+    gauges.clear();
+    gaugeOn = false;
+  } else {
+    phaseAll();
+  }
   ambient.reschedule();
   if (isOn('railnums')) mountCascade(document.querySelector('.rail .spacer'));
 }
@@ -181,6 +194,7 @@ export function syncGauges(scope) {
   trackGauges(scope);
 }
 function stepGauges(ts) {
+  if (gaming || root.dataset.motion === 'off') { gaugeOn = false; return; }
   const dt = gaugeT ? Math.min(.1, (ts - gaugeT) / 1000) : 0, k = 1 - Math.exp(-dt / GAUGE.tau);
   gaugeT = ts;
   let busy = false;

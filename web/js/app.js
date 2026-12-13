@@ -519,7 +519,7 @@ function renderReadout() {
 // On the element itself, so it runs before Shell's document-level "click outside closes the open card": opening stops
 // the click there (or Shell would close it again at once without View Transitions); with a card open, Shell closes it.
 function openMonitoring(e) {
-  if (shell.open) return;
+  if (gamingMode || shell.open) return;
   e.stopPropagation();
   shell.toggle($('#monitoring'));
   pollMachines();
@@ -638,9 +638,10 @@ function renderAll() {
   $('#host-label').textContent = `${state.host} · ${location.hostname}`;
   const prof = state.profile;
   const baseRole = `${state.device.role === 'owner' ? 'Owner' : state.device.role} device`;
+  deviceLabelText = prof && !prof.is_default ? prof.name : baseRole;
   const devLabel = $('#device-label');
-  devLabel.textContent = prof && !prof.is_default ? prof.name : baseRole;
   devLabel.title = prof ? `${state.device.name} · ${prof.name}` : state.device.name;
+  updateDeviceBadge();
 }
 
 // The Monitoring tile needs to feel close to real-time — temperatures swing over seconds, not the 30s+ the
@@ -653,6 +654,11 @@ function renderAll() {
 const monVisible = () => ($('#monitoring')?.getClientRects().length ?? 1) > 0;
 async function pollMonitoring() {
   if (!state || document.hidden) return;
+  if (gamingMode) {
+    try { monitoring = await api.get('/api/owner/monitoring'); } catch { /* keep the last good reading */ }
+    renderReadout();
+    return;
+  }
   const away = VIEWS.includes(location.hash.slice(1)) && location.hash !== '#home';   // the tile is on Home only
   if (!wall && (away || (state.profile?.header?.show_readout === false && !monVisible()))) return;
   try { monitoring = await api.get('/api/owner/monitoring'); } catch { /* keep the last good reading, don't blank the tile over one dropped request */ }
@@ -1309,17 +1315,96 @@ document.addEventListener('card:max', e => {
   if (e.detail.on) { ui.logText = ''; pollLogs(); logTimer = setInterval(pollLogs, 3000); }
 });
 
+// ---- Gaming Mode (desktop wallpaper low-overhead mode) ----------------------------------------------------
+// Keeps only the top banner's live system-resource readout and the status-dot toggle active. Turns off all
+// animations, pauses SSE and background timers, hides all views/chrome, and unloads any open iframes so
+// desktop wallpaper windows stop burning CPU/GPU compositing frames while gaming.
+const GAMING_KEY = 'citadel-gaming';
+let gamingMode = false;
+let liveOk = false;
+let deviceLabelText = 'Owner device';
+const dot = $('#conn-dot');
+const gamingBtn = $('#gaming-toggle');
+
+function unloadFrames() {
+  $$('.frame-shell iframe').forEach(f => {
+    if (f.getAttribute('src')) { f.src = 'about:blank'; f.removeAttribute('src'); }
+  });
+  mediaSrcSet = musicSrcSet = curateSrcSet = sqlSrcSet = aiSrcSet = houseSrcSet
+    = labelsSrcSet = holodeckSrcSet = labSrcSet = sensorsSrcSet = vitalsSrcSet
+    = mtgSrcSet = casinoSrcSet = false;
+}
+
+function updateDeviceBadge() {
+  const devLabel = $('#device-label');
+  if (gamingMode) {
+    dot.className = 'dot dot--gaming';
+    gamingBtn.setAttribute('aria-pressed', 'true');
+    gamingBtn.title = 'Gaming mode on — click to resume';
+    devLabel.textContent = 'Gaming mode';
+    return;
+  }
+  dot.className = `dot ${liveOk ? 'dot--ok' : 'dot--warn'}`;
+  gamingBtn.setAttribute('aria-pressed', 'false');
+  gamingBtn.title = `${liveOk ? 'Live' : 'Reconnecting…'} — click for Gaming Mode`;
+  devLabel.textContent = deviceLabelText;
+}
+
+function setGamingMode(on, { persist = true, refresh = true } = {}) {
+  gamingMode = !!on;
+  if (gamingMode) document.documentElement.dataset.gaming = '1';
+  else delete document.documentElement.dataset.gaming;
+  if (persist) {
+    try {
+      if (gamingMode) sessionStorage.setItem(GAMING_KEY, '1');
+      else sessionStorage.removeItem(GAMING_KEY);
+    } catch { /* private window */ }
+  }
+  motion.setGaming(gamingMode);
+  api.setPaused(gamingMode);
+  if (gamingMode) {
+    if (lastView !== 'home') goView('home');
+    bookmarks(false, true);
+    styles(false, true);
+    alertsDrawer(false);
+    if (shell.open) shell.toggle(shell.open);
+    clearInterval(logTimer);
+    unloadFrames();
+    updateDeviceBadge();
+    pollMonitoring();
+  } else {
+    updateDeviceBadge();
+    if (refresh) {
+      load();
+      tickClock();
+      tickUptimes();
+      pollMonitoring();
+    }
+  }
+}
+
+gamingBtn?.addEventListener('click', () => setGamingMode(!gamingMode));
+
 // ---- boot -------------------------------------------------------------------------------------------------
 motion.init();
 if (wall) motion.slowLoops();
 await load();
-tickClock();
-tickUptimes();
-setInterval(() => { tickClock(); tickUptimes(); }, 1000);
+let savedGaming = false;
+try { savedGaming = sessionStorage.getItem(GAMING_KEY) === '1'; } catch { /* private window */ }
+if (savedGaming) {
+  setGamingMode(true, { persist: false, refresh: false });
+} else {
+  tickClock();
+  tickUptimes();
+}
+setInterval(() => { if (!gamingMode) { tickClock(); tickUptimes(); } }, 1000);
 pollMonitoring();
 setInterval(pollMonitoring, 2000);
 
-const dot = $('#conn-dot');
-api.subscribe(changed, ok => { dot.className = `dot ${ok ? 'dot--ok' : 'dot--warn'}`; dot.title = ok ? 'live' : 'reconnecting…'; if (ok) changed(); });
-setInterval(load, 60_000);                                                  // safety net if the stream is blocked
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+api.subscribe(changed, ok => {
+  liveOk = ok;
+  updateDeviceBadge();
+  if (ok && !gamingMode) changed();
+});
+setInterval(() => { if (!gamingMode) load(); }, 60_000);                                                  // safety net if the stream is blocked
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !gamingMode) load(); });
