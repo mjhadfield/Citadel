@@ -1,6 +1,6 @@
 // The Routines page (#routines): Home Assistant's routines, viewed, scheduled, and built on the fly.
 // Each routine card handles quick schedule tweaks (on/off, time, weekdays, Skip next, Run now) and opens a
-// mobile-first sheet / desktop modal to create, edit, reorder steps, or delete routines in Home Assistant.
+// mobile-first sheet / desktop modal to create, edit, duplicate, reorder steps, or delete routines in Home Assistant.
 //
 // Everything is .rt* / [data-rt-*]; never reuse [data-act] or [data-date] (app.js and util.js treat those globally).
 import * as api from './api.js';
@@ -724,7 +724,7 @@ function renderStepCard(s, idx, total) {
 function renderDialog({ scrollToUid = null, resetScroll = false } = {}) {
   if (!dlg || !E) return;
   const prevScroll = resetScroll ? 0 : (dlg.querySelector('[data-rt-dlg-body]')?.scrollTop ?? 0);
-  const title = E.mode === 'create' ? 'New routine' : `Edit ${E.name || 'routine'}`;
+  const title = E.copyOf ? `Duplicate ${E.copyOf}` : E.mode === 'create' ? 'New routine' : `Edit ${E.name || 'routine'}`;
   const canManage = C ? C.can_manage !== false : true;
 
   let body;
@@ -790,8 +790,11 @@ function renderDialog({ scrollToUid = null, resetScroll = false } = {}) {
       </section>`;
   }
 
-  const delBtn = E.mode === 'edit' && !E.loading
-    ? `<button class="rt-del${E.deleteArmed ? ' is-armed' : ''}" type="button" data-rt-delete ${E.saving || !canManage ? 'disabled' : ''}>${ico('bin')}<span>${E.deleteArmed ? 'Tap again to delete' : 'Delete routine'}</span></button>`
+  const editBtns = E.mode === 'edit' && !E.loading
+    ? `<div class="rt-dlg__foot-left">
+        <button class="rt-btn" type="button" data-rt-duplicate ${E.saving || !canManage ? 'disabled' : ''}>${ico('copy')}<span>Duplicate</span></button>
+        <button class="rt-del${E.deleteArmed ? ' is-armed' : ''}" type="button" data-rt-delete ${E.saving || !canManage ? 'disabled' : ''}>${ico('bin')}<span>${E.deleteArmed ? 'Tap again to delete' : 'Delete routine'}</span></button>
+      </div>`
     : '';
 
   dlg.innerHTML = `<div class="rt-dlg__panel">
@@ -801,7 +804,7 @@ function renderDialog({ scrollToUid = null, resetScroll = false } = {}) {
     </header>
     <div class="rt-dlg__body" data-rt-dlg-body>${body}</div>
     <footer class="rt-dlg__foot">
-      ${delBtn}
+      ${editBtns}
       <div class="rt-dlg__foot-right">
         <button class="rt-btn" type="button" data-rt-close ${E.saving ? 'disabled' : ''}>Cancel</button>
         <button class="rt-save" type="button" data-rt-save ${E.loading || E.saving || !canManage ? 'disabled' : ''}>${ico('save')}<span>${E.saving ? 'Saving…' : E.mode === 'create' ? 'Create routine' : 'Save changes'}</span></button>
@@ -990,7 +993,32 @@ function onDlgClick(e) {
   }
 
   if (b.matches('[data-rt-save]')) { saveDialog(); return; }
+  if (b.matches('[data-rt-duplicate]')) { duplicateDialog(); return; }
   if (b.matches('[data-rt-delete]')) { deleteDialog(); }
+}
+
+// A free name for a copy. Checked against ids as well as names: a routine keeps its Home Assistant id when renamed, so
+// a renamed "Morning copy" would still make the next "Morning copy" a 409. (The slug matches routines.slugify_routine.)
+function copyName(name) {
+  const slug = n => n.normalize('NFKD').replace(/[^\x00-\x7f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50).replace(/_+$/, '');
+  const list = V?.routines || [];
+  const base = name.trim().replace(/ copy( \d+)?$/i, '') || 'Routine';
+  for (let n = 1; ; n++) {
+    const tail = n === 1 ? ' copy' : ` copy ${n}`;
+    const out = base.slice(0, 40).trimEnd() + tail;       // short enough that the 50-character id keeps the number
+    if (n > 99 || !list.some(r => r.id === slug(out) || r.name.toLowerCase() === out.toLowerCase())) return out;
+  }
+}
+
+// Turns the open editor into a new routine with everything now on screen (unsaved edits too). Nothing is sent to Home
+// Assistant until "Create routine", and the original stays as it was last saved.
+function duplicateDialog() {
+  if (!E || E.mode !== 'edit' || E.loading || E.saving) return;
+  clearTimeout(delArmTimer);
+  const from = String(E.name || '').trim() || 'routine';
+  Object.assign(E, { mode: 'create', id: null, copyOf: from, name: copyName(from), error: null, deleteArmed: false });
+  renderDialog({ resetScroll: true });
+  dlg.querySelector('[data-rt-ed-field="name"]')?.select();
 }
 
 function buildPayload() {

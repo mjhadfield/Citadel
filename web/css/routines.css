@@ -122,7 +122,8 @@ html[data-family="borg"] .rt-dlg { --rt-c: var(--brg-node); --rt-on: var(--brg-o
   flex: none; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
   padding: 12px 16px; border-top: 1px solid var(--edge); background: var(--surface-2);
 }
-.rt-dlg__foot-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.rt-dlg__foot-left, .rt-dlg__foot-right { display: flex; align-items: center; gap: 8px; }
+.rt-dlg__foot-right { margin-left: auto; }
 
 .rt-del {
   display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; cursor: pointer; white-space: nowrap;
@@ -338,7 +339,8 @@ html[data-family="borg"] .rt-icon-btn { border-radius: 2px; }
   .rt-dlg__foot { padding: 10px 14px max(12px, env(safe-area-inset-bottom)); }
   .rt-dlg__foot-right { flex: 1; justify-content: flex-end; }
   .rt-save, .rt-del, .rt-dlg__foot .rt-btn { height: 42px; }
-  .rt-del { flex: 1 1 100%; justify-content: center; order: 2; }
+  .rt-dlg__foot-left { flex: 1 1 100%; order: 2; }
+  .rt-dlg__foot-left > button { flex: 1; justify-content: center; }
   .rt-dlg__foot-right { width: 100%; justify-content: stretch; order: 1; }
   .rt-dlg__foot-right > button { flex: 1; }
 
