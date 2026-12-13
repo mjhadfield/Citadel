@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import api_content, api_maintenance, api_music, api_news, api_owner, api_padd, api_screens, auth, config, content, coverart, db, google_calendar, logbook, machines, maintenance, monitor, musicbrainz, netlog, notify, padd as _padd, procs, seed, state
+from . import api_board, api_content, api_maintenance, api_music, api_news, api_owner, api_padd, api_screens, auth, board_studio as _board_studio, config, content, coverart, db, google_calendar, logbook, machines, maintenance, monitor, musicbrainz, netlog, notify, padd as _padd, procs, seed, state
 from .health import Health
 from .music import store as music_store
 from .music.rotator import Rotator
@@ -131,6 +131,7 @@ async def lifespan(app: FastAPI):
     app.state.padd_lists = _padd.PaddListsState()         # the PADD page's known HA todo.* allow-list (app/padd.py)
     app.state.volume = _volume.Volume(goxlr=app.state.goxlr)    # the header's GoXLR volume buttons; mutes them once per boot
     app.state.push = _push.PushService(health, mon, machine_watch)
+    app.state.board_watcher = _board_studio.BoardWatcher()
     music_store.learn_secrets()
     google_calendar.learn_secrets()
     await health.start()
@@ -141,6 +142,7 @@ async def lifespan(app: FastAPI):
     await app.state.goxlr.start()
     await app.state.volume.start()
     await app.state.push.start()
+    await app.state.board_watcher.start()
     watcher = asyncio.create_task(_watch_units(app), name="unit-watcher")
 
     if auth.needs_bootstrap():
@@ -153,6 +155,7 @@ async def lifespan(app: FastAPI):
     finally:
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
+        await app.state.board_watcher.stop()
         await app.state.push.stop()
         await app.state.volume.stop()
         await app.state.goxlr.stop()
@@ -318,6 +321,7 @@ async def guest_api(request: Request):
 app.include_router(api_owner.router)
 app.include_router(api_padd.router)
 app.include_router(api_padd.public)
+app.include_router(api_board.router)
 app.include_router(api_maintenance.router)
 app.include_router(api_content.router)
 app.include_router(api_music.router)

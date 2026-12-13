@@ -519,6 +519,72 @@
     return Promise.resolve(reply(409, { detail: READ_ONLY }));
   }
 
+  // ---- Unreal / Project Board synthetic demo sandbox (real project data is never exported) ----
+  var boardDemo = null;
+  function boardState() {
+    if (boardDemo) return boardDemo;
+    var now = Math.floor(Date.now() / 1000);
+    boardDemo = {
+      project: { slug: 'overland', name: 'Overland', kind: 'studio', icon: 'unreal' },
+      projects: [{ slug: 'overland', name: 'Overland', kind: 'studio', icon: 'unreal' }],
+      studio: { available: true, lease: null, locks: [], asks: [], unanswered_reviews: 0 },
+      items: [
+        { id: 'demo-b1', project_slug: 'overland', source: 'board', title: 'Dynamic night fog', stage: 'spec', area: 'World', review: null, assignee: 'gemini', priority: 'normal', tags: ['lighting'], body: '## Goal\nSubtle night fog over the runway.\n\n## Done when\n- [x] Material curve\n- [ ] Performance pass', files_hint: 'Content/Weather', files: ['Content/Weather'], linked_task_id: '', needs_mike: true, archived: false, created_by: 'mike', created_at: now - 3600, updated_at: now - 1200, completed_at: null, check_done: 1, check_total: 2, comment_count: 0, comments: [], studio: null, suggested_task_id: 'dynamic-night-fog' },
+        { id: 'studio:demo-map', project_slug: 'overland', source: 'studio', title: 'Airport greybox layout', stage: 'in_progress', area: 'World', review: null, assignee: 'claude', priority: 'normal', tags: [], body: '# Airport greybox layout\n\n- [x] Road loop\n- [ ] Terminal shells', files_hint: 'Content/Greybox', files: ['Content/Greybox'], linked_task_id: 'demo-map', needs_mike: false, archived: false, created_by: 'claude', created_at: now - 7200, updated_at: now - 600, completed_at: null, check_done: 1, check_total: 2, comment_count: 0, comments: [], studio: { task_id: 'demo-map', status: 'active', owner: 'claude', agent: 'claude', branch: 'claude/demo-map', sha: 'abc12345', files: ['Content/Greybox'], checks: { build: { ok: true, at: now - 600 } }, locks: [], reviews: [], has_open_review: false, task_file: 'state/tasks/demo-map.md', questions: '', handoff_state: 'In progress' }, suggested_task_id: 'demo-map' },
+        { id: 'demo-b2', project_slug: 'overland', source: 'board', title: 'Pause menu', stage: 'review', area: 'Interface', review: { author: 'claude', at: now - 900, news: 'Press Esc to pause, change settings or quit.', check: ['The mouse in the menus', 'A gamepad'] }, assignee: 'claude', priority: 'normal', tags: ['ui'], body: '## Done when\n- [x] Pause and resume\n- [x] Settings save', files_hint: 'Source/UI', files: ['Source/UI'], linked_task_id: '', needs_mike: true, archived: false, created_by: 'mike', created_at: now - 9000, updated_at: now - 900, completed_at: null, check_done: 2, check_total: 2, comment_count: 1, comments: [{ id: 'dc-1', item_id: 'demo-b2', author: 'claude', body: 'Press Esc to pause, change settings or quit. Please check:\n- The mouse in the menus\n- A gamepad', created_at: now - 900 }], studio: null, suggested_task_id: 'pause-menu' },
+        { id: 'studio:demo-car', project_slug: 'overland', source: 'studio', title: 'Basic vehicle driving', stage: 'done', area: 'Vehicles', review: null, assignee: 'claude', priority: 'normal', tags: [], body: '# Basic vehicle driving\n\n- [x] Arcade steering', files_hint: 'Source/Vehicles', files: ['Source/Vehicles'], linked_task_id: 'demo-car', needs_mike: false, archived: false, created_by: 'claude', created_at: now - 86400, updated_at: now - 43200, completed_at: now - 43200, check_done: 1, check_total: 1, comment_count: 0, comments: [], studio: { task_id: 'demo-car', status: 'landed', owner: 'claude', agent: 'claude', branch: 'claude/demo-car', sha: '11223344', files: ['Source/Vehicles'], checks: {}, locks: [], reviews: [], has_open_review: false, task_file: 'state/tasks/complete/demo-car.md', questions: '', handoff_state: 'Landed' }, suggested_task_id: 'demo-car' }
+      ]
+    };
+    return boardDemo;
+  }
+  function boardReply(url, method, init) {
+    var st = boardState();
+    var sub = url.pathname.slice('/api/owner/board'.length);
+    var body = {};
+    if (init && typeof init.body === 'string' && init.body) { try { body = JSON.parse(init.body); } catch (e) {} }
+    if ((sub === '' || sub === '/') && method === 'GET') {
+      var counts = { idea: 0, spec: 0, ready: 0, in_progress: 0, review: 0, done: 0 };
+      var nm = 0;
+      st.items.forEach(function (i) { if (counts[i.stage] !== undefined) counts[i.stage]++; if (i.needs_mike && i.stage !== 'done') nm++; });
+      return Promise.resolve(reply(200, { project: st.project, projects: st.projects, items: st.items, counts: counts, needs_mike: nm, studio: st.studio }));
+    }
+    if (sub === '/attention' && method === 'GET') {
+      var waiting = st.items.filter(function (i) { return i.needs_mike && i.stage !== 'done'; });
+      return Promise.resolve(reply(200, { count: waiting.length, items: waiting.map(function (i) {
+        return { key: i.id, id: i.id, title: i.title, assignee: i.assignee, kind: i.stage === 'review' ? 'review' : 'flag', text: i.review ? i.review.check.join('; ') : '', alert: false };   // counted, but no alert over the demo
+      }) }));
+    }
+    if (sub === '/items' && method === 'POST') {
+      var now = Math.floor(Date.now() / 1000);
+      var it = { id: 'demo-' + Math.random().toString(36).slice(2, 7), project_slug: 'overland', source: 'board', title: body.title || 'Untitled', stage: body.stage || 'idea', area: 'Project', review: null, assignee: body.assignee || 'unassigned', priority: body.priority || 'normal', tags: body.tags || [], body: body.body || '', files_hint: body.files_hint || '', files: [], linked_task_id: '', needs_mike: !!body.needs_mike, archived: false, created_by: 'mike', created_at: now, updated_at: now, completed_at: null, check_done: 0, check_total: 0, comment_count: 0, comments: [], studio: null, suggested_task_id: 'demo-task' };
+      st.items.unshift(it);
+      return Promise.resolve(reply(201, { item: it }));
+    }
+    var im = sub.match(/^\/items\/([^/]+)(\/comments|\/toggle-check)?$/);
+    if (im) {
+      var id = decodeURIComponent(im[1]), act = im[2] || '';
+      var found = st.items.find(function (i) { return i.id === id; });
+      if (!found) return Promise.resolve(reply(404, { detail: 'Card not found.' }));
+      if (!act && method === 'PATCH') {
+        ['title', 'stage', 'assignee', 'priority', 'tags', 'body', 'files_hint', 'needs_mike'].forEach(function (k) { if (body[k] !== undefined) found[k] = body[k]; });
+        found.updated_at = Math.floor(Date.now() / 1000);
+        if (body.stage) { found.needs_mike = body.stage === 'review'; found.completed_at = body.stage === 'done' ? found.updated_at : null; }
+        return Promise.resolve(reply(200, { item: found }));
+      }
+      if (!act && method === 'GET') return Promise.resolve(reply(200, { item: found }));
+      if (!act && method === 'DELETE') {
+        st.items = st.items.filter(function (i) { return i.id !== id; });
+        return Promise.resolve(reply(200, { ok: true }));
+      }
+      if (act === '/comments' && method === 'POST') {
+        var c = { id: 'dc-' + Math.random().toString(36).slice(2, 7), item_id: id, author: 'mike', body: String(body.body || ''), created_at: Math.floor(Date.now() / 1000) };
+        found.comments.push(c); found.comment_count = found.comments.length;
+        return Promise.resolve(reply(201, { comment: c, item: found }));
+      }
+    }
+    return Promise.resolve(reply(409, { detail: READ_ONLY }));
+  }
+
   window.fetch = function (input, init) {
     var url;
     try { url = new URL(typeof input === 'string' ? input : input.url, location.href); } catch (e) { return realFetch(input, init); }
@@ -526,6 +592,7 @@
     var method = String((init && init.method) || (typeof input === 'object' && input.method) || 'GET').toUpperCase();
     if (url.pathname === '/api/owner/controls' || url.pathname.indexOf('/api/owner/controls/') === 0) return controlsReply(url, method, init);
     if (url.pathname === '/api/owner/padd' || url.pathname.indexOf('/api/owner/padd/') === 0) return paddReply(url, method, init);
+    if (url.pathname === '/api/owner/board' || url.pathname.indexOf('/api/owner/board/') === 0) return boardReply(url, method, init);
     // 409, not 403: Citadel's api.js reloads the page on a 403 (it means "this device was revoked").
     if (method !== 'GET') return reply(409, { detail: READ_ONLY });
     if (/\/api\/owner\/(machines|stats\/(machines|series|spikes|disks))$/.test(url.pathname)) return fleetReply(url);

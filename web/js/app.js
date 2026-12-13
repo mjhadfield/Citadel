@@ -12,6 +12,8 @@ import * as controls from './controls.js';
 import * as routines from './routines.js';
 import * as schedule from './schedule.js';
 import * as padd from './padd.js';
+import * as board from './board.js';
+import * as boardAlerts from './board-alerts.js';   // what waits for Mike on the Unreal board: menu count and alerts
 import * as motion from './motion.js';
 import './volume.js';                      // the header's GoXLR volume buttons (Line out, Vinyl)
 
@@ -670,7 +672,7 @@ async function pollMonitoring() {
 }
 
 // ---- view router (Home / News / Media / Companion / SQL DB / Music / Casino / Odysseus / House / Stats) --------------------------------------------------------------
-const VIEWS = ['home', 'news', 'media', 'music', 'sql', 'listen', 'casino', 'ai', 'house', 'labels', 'holodeck', 'mtg', 'lab', 'sensors', 'vitals', 'controls', 'routines', 'schedule', 'padd', 'curate', 'audio', 'settings'];
+const VIEWS = ['home', 'news', 'media', 'music', 'sql', 'listen', 'casino', 'ai', 'house', 'labels', 'holodeck', 'mtg', 'unreal', 'lab', 'sensors', 'vitals', 'controls', 'routines', 'schedule', 'padd', 'curate', 'audio', 'settings'];
 // While an embedded page is showing, the phone keyboard shrinks the screen (interactive-widget=resizes-content) rather
 // than sliding over it, so the pinned page (dashboard.css, .main:has(...)) ends just above the keyboard and a chat box
 // at the bottom of it stays visible. Only on those pages: Home, News and Music keep the browser's default.
@@ -742,6 +744,7 @@ function route() {
   routines.onView(v);                               // the Routines page (routines.js): Home Assistant's routine times
   schedule.onView(v);                               // the Unified Schedule page (schedule.js): Calendar, Gigs, F1, Bins, Releases, Vinyl, House, Poker
   padd.onView(v);                                   // the PADD page (padd.js): cross-device Dropzone, Notes & Checklists, HA Shopping list
+  board.onView(v);                                  // the Unreal page (board.js): Overland project board & feature specs
 }
 
 // Switch views without pushing a browser history entry: the browser shares one Back/Forward stack
@@ -1400,6 +1403,7 @@ if (savedGaming) {
 setInterval(() => { if (!gamingMode) { tickClock(); tickUptimes(); } }, 1000);
 pollMonitoring();
 setInterval(pollMonitoring, 2000);
+boardAlerts.start();
 
 api.subscribe(changed, ok => {
   liveOk = ok;

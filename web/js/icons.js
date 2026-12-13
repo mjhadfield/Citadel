@@ -93,6 +93,7 @@ const paths = {
   send:   '<path d="M21 3L10 14M21 3l-6 18-5-7-7-5z"/>',
   back:   '<path d="M19 12H5M11 6l-6 6 6 6"/>',
   edit:   '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  unreal: '<circle cx="12" cy="12" r="9.5"/><path d="M7.2 9.8c.7-1.4 1.8-2.3 2.6-2.5v6.8c0 1.2.8 1.6 1.8 1.2 1-.4 2-1.3 2.6-2.3M13.4 7.3h1.8M14.3 7.3v7.5c0 .7.4 1 1 .7l1.1-.6M12.6 15.4l1.7 1.5"/>',
 };
 
 const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

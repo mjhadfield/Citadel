@@ -39,3 +39,8 @@ def audio() -> None:
 def padd() -> None:
     """PADD Dropzone, Notes, or Shopping list changed: open PADD screens re-fetch."""
     bus.publish("padd", {})
+
+
+def board() -> None:
+    """Project Board or Overland studio state changed: open Unreal/Board screens re-fetch."""
+    bus.publish("board", {})

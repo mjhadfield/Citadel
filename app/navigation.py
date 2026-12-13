@@ -50,6 +50,7 @@ PAGES: tuple[tuple[str, str, bool, bool, str, str], ...] = (
     ("casino", "Casino", True, True, "spade", "science"),
     ("holodeck", "Holodeck", False, True, "gamepad", "science"),
     ("mtg", "MTG", False, True, "cards", "science"),
+    ("unreal", "Unreal", False, True, "unreal", "science"),
     ("labels", "Labels", False, True, "printer", "engineering"),
     ("house", "House", True, True, "tool", "engineering"),
     ("lab", "HomeLab", False, True, "bulb", "engineering"),
