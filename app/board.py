@@ -485,6 +485,9 @@ def update_item(item_id: str, **fields: Any) -> dict[str, Any]:
                 studio_tasks = {t["task_id"]: t for t in board_studio.snapshot().get("tasks", [])}
                 linked_task = studio_tasks.get(row["linked_task_id"])
 
+            if fields.get("body") is not None:
+                _refuse_task_text(linked_task)
+
             updates: dict[str, Any] = {}
             if "title" in fields and fields["title"] is not None:
                 t = str(fields["title"]).strip()
@@ -543,6 +546,12 @@ def update_item(item_id: str, **fields: Any) -> dict[str, Any]:
     return get_item(item_id, project_slug)
 
 
+def _refuse_task_text(task: dict[str, Any] | None) -> None:
+    """A promoted card shows its Overland task file. A change to Citadel's own copy would report success and never be seen."""
+    if task and task["body"]:
+        raise BoardError(f"This card is an Overland task now. Edit {task['task_file']} in Overland instead.")
+
+
 async def move_studio_review(item_id: str, stage: str | None) -> bool:
     """Move a landed task back to In Progress, or undo that. False when this is some other kind of move."""
     if stage not in ("in_progress", "review"):
@@ -584,6 +593,8 @@ def toggle_check(item_id: str, line_index: int) -> dict[str, Any]:
         row = con.execute("SELECT * FROM board_items WHERE id = ?", (item_id,)).fetchone()
         if not row:
             raise BoardError("Card not found.")
+        if row["linked_task_id"]:
+            _refuse_task_text(next((t for t in board_studio.snapshot().get("tasks", []) if t["task_id"] == row["linked_task_id"]), None))
         lines = (row["body"] or "").split("\n")
         if line_index < 0 or line_index >= len(lines):
             raise BoardError("Checklist line out of range.")

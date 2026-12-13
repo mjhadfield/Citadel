@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from app import board, config, db
+from app import board, board_studio, config, db
 
 
 @pytest.fixture(autouse=True)
@@ -285,6 +285,13 @@ def test_explicit_promote_to_overland_creates_single_linked_card(owner_client, t
     assert len(matches) == 1
     assert matches[0]["id"] == created["id"]
 
+    # The card shows the task file now, so changing Citadel's hidden copy is refused; the rest of the card still changes
+    url = f"/api/owner/board/items/{created['id']}"
+    for refused in (owner_client.patch(url, json={"body": "New spec"}), owner_client.post(f"{url}/toggle-check", json={"line_index": 4})):
+        assert refused.status_code == 400
+        assert "state/tasks/dynamic-weather.md" in refused.json()["detail"]
+    assert owner_client.patch(url, json={"priority": "high"}).json()["item"]["priority"] == "high"
+
     # Double promotion refused
     again = owner_client.post(f"/api/owner/board/items/{created['id']}/promote", json={
         "task_id": "dynamic-weather-2",
@@ -292,6 +299,19 @@ def test_explicit_promote_to_overland_creates_single_linked_card(owner_client, t
         "files": ["Content/Weather"],
     })
     assert again.status_code == 409
+
+
+def test_a_timed_out_studio_command_is_stopped(owner_client, tmp_path, monkeypatch):
+    fake_root = _make_fake_overland(tmp_path)
+    monkeypatch.setattr(config, "OVERLAND_DIR", fake_root)
+    monkeypatch.setattr(board_studio, "STUDIO_TIMEOUT", 0.3)
+    late = tmp_path / "late"
+    (fake_root / "main" / "tools" / "studio").write_text(f"#!/usr/bin/env python3\nimport time\ntime.sleep(1)\nopen({str(late)!r}, 'w')\n")
+    card = owner_client.post("/api/owner/board/items", json={"title": "Slow", "stage": "spec"}).json()["item"]
+    res = owner_client.post(f"/api/owner/board/items/{card['id']}/promote", json={"task_id": "slow-one", "owner": "claude", "files": ["Docs"]})
+    assert "timed out" in res.json()["detail"]
+    time.sleep(1.2)
+    assert not late.exists()
 
 
 def test_landed_studio_tasks_wait_in_review_until_marked_done(owner_client, tmp_path, monkeypatch):

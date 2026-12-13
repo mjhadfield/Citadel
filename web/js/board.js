@@ -62,6 +62,7 @@ let deleteArmTimer = 0;
 let saveTimer = 0;
 let dirtyBody = null;           // unsaved body string while typing
 let dirtyTitle = null;
+const unsaved = new Map();      // item id -> { body, title } a save failed on after its card was left; back when it is opened
 let saving = false;
 let draggingId = null;
 let wantedId = null;            // a card an alert asked for before the board had loaded
@@ -99,8 +100,7 @@ function inlineFmt(text) {
 function fmtLinks(text) {
   let out = esc(text);
   out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
-    const safe = safeUrl(url);
-    return safe ? `<a href="${esc(safe)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
+    return `<a href="${safeUrl(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;      // `out` is escaped already
   });
   out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
@@ -773,10 +773,13 @@ function selectItem(id, { defaultTab = null } = {}) {
   fullSpecOpen = false;
   promoteOpen = false;
   deleteArmedId = null;
-  dirtyBody = null;
-  dirtyTitle = null;
+  const kept = unsaved.get(id);
+  unsaved.delete(id);
+  dirtyBody = kept?.body ?? null;
+  dirtyTitle = kept?.title ?? null;
   const item = findItem(id);
   if (defaultTab) specTab = defaultTab;
+  else if (dirtyBody !== null) specTab = 'edit';
   else if (item && item.source === 'board' && !item.trimmed && !item.body.trim()) specTab = 'edit';
   else specTab = 'preview';
   render();
@@ -799,25 +802,42 @@ function scheduleSave(itemId) {
   saveTimer = setTimeout(() => flushPendingSave(itemId), 600);
 }
 
+// Redrawing the drawer replaces its boxes, which would take the cursor out of the one being typed in.
+const typingInDrawer = () => Boolean(document.activeElement?.closest?.('#bd-drawer-bg')
+  && document.activeElement.matches('input, textarea, select'));
+
+/** Save what was typed. It stays "dirty" until the save has worked, so a lost connection never loses it. False if it failed. */
 async function flushPendingSave(targetId = selectedId) {
   clearTimeout(saveTimer);
-  if (!targetId || (dirtyBody === null && dirtyTitle === null)) return;
-  const patch = {};
-  if (dirtyBody !== null) patch.body = dirtyBody;
-  if (dirtyTitle !== null && dirtyTitle.trim()) patch.title = dirtyTitle.trim();
-  dirtyBody = null;
-  dirtyTitle = null;
-  if (!Object.keys(patch).length) return;
+  if (!targetId || (dirtyBody === null && dirtyTitle === null)) return true;
+  const body = dirtyBody, title = dirtyTitle, patch = {};
+  if (body !== null) patch.body = body;
+  if (title?.trim()) patch.title = title.trim();
+  else dirtyTitle = null;                       // a title can't be empty: the old one stays
+  if (!Object.keys(patch).length) return true;
+  let ok = true;
   saving = true;
   try {
     const res = await api.patch(`${API}/items/${encodeURIComponent(targetId)}`, patch);
     mergeUpdatedItem(res.item);
+    if (selectedId === targetId) {              // anything typed meanwhile has its own save coming
+      if (dirtyBody === body) dirtyBody = null;
+      if (dirtyTitle === title) dirtyTitle = null;
+    }
   } catch (err) {
-    toast(err.message || 'Save failed');
+    ok = false;
+    if (selectedId !== targetId) unsaved.set(targetId, { body, title });
+    else {                                      // still open, or opened again meanwhile
+      dirtyBody ??= body;
+      dirtyTitle ??= title;
+      if (dirtyBody !== null) specTab = 'edit';
+    }
+    toast(`Not saved, but your text is kept. ${err.message || ''}`.trim());
   } finally {
     saving = false;
-    render();
+    if (typingInDrawer()) { renderBar(); renderMain(); } else render();
   }
+  return ok;
 }
 
 function mergeUpdatedItem(updated) {
@@ -1140,7 +1160,7 @@ function bindEvents() {
     const pForm = e.target.closest('[data-bd-promote-form]');
     if (pForm) {
       e.preventDefault();
-      await flushPendingSave();
+      if (!await flushPendingSave()) return;      // never promote an older spec than the one on screen
       const item = findItem(selectedId);
       if (!item) return;
       const fd = new FormData(pForm);

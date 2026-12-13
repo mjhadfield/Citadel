@@ -7,6 +7,7 @@ approved Citadel spec invokes Overland's own `tools/studio new` CLI as a subproc
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ from . import config, notify
 
 log = logging.getLogger("hub.board")
 
+STUDIO_TIMEOUT = 15.0
 TASK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 CHECK_RE = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+")
 QUESTIONS_RE = re.compile(r"^\s*[-*]?\s*\*\*Questions for Mike:\*\*\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
@@ -373,8 +375,11 @@ async def _run_studio(*args: str) -> str:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=15.0)
+        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=STUDIO_TIMEOUT)
     except asyncio.TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()         # or it could still finish, after Mike was told it failed
+        await proc.wait()
         raise StudioError("Overland tools/studio timed out.") from None
     except OSError as exc:
         raise StudioError(f"Could not run Overland tools/studio: {exc}") from exc
