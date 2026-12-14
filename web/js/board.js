@@ -3,6 +3,7 @@
 // Everything uses .bd* / [data-bd-*]; never reuse [data-act] or [data-date].
 // Never call window.confirm() or window.prompt() (inline armed buttons & forms instead).
 import * as api from './api.js';
+import * as scratch from './board-scratch.js';
 import { $, esc, ico, safeUrl, ago, toast } from './util.js';
 
 const API = '/api/owner/board';
@@ -39,7 +40,7 @@ What this feature achieves and why.
 `;
 
 let active = false, started = false, mounted = false;
-let viewMode = 'board';         // 'board' | 'completed'
+let viewMode = 'board';         // 'board' | 'scratch' | 'completed'
 let mobileStage = loadPref(STORAGE_MOBILE_STAGE, STAGES.map(s => s.id), 'idea');
 
 let boardData = null;
@@ -65,7 +66,6 @@ let dirtyTitle = null;
 const unsaved = new Map();      // item id -> { body, title } a save failed on after its card was left; back when it is opened
 let saving = false;
 let draggingId = null;
-let wantedId = null;            // a card an alert asked for before the board had loaded
 let fullSpecOpen = false;       // Review panel: the spec is folded away until asked for
 const drafts = new Map();       // item id -> note being written, so a refresh of the board never loses it
 
@@ -170,19 +170,49 @@ export function onView(v) {
   if (active && !started) {
     started = true;
     mountShell();
+    scratch.init({
+      root,
+      getItems: itemsList,
+      isScratchActive: () => viewMode === 'scratch',
+      openCard: id => {
+        const item = findItem(id);
+        viewMode = item?.stage === 'done' ? 'completed' : 'board';
+        selectItem(id);
+      },
+      renderMarkdown,
+      onChange: ({ reloadBoard = false } = {}) => {
+        renderBar();
+        if (viewMode === 'scratch') {
+          renderFilters();
+          renderMain();
+          scratch.renderLightbox();
+        }
+        if (reloadBoard) loadBoard({ quiet: true });
+      },
+    });
     bindEvents();
+    scratch.bindEvents(root);
     api.subscribe(() => {
-      if (active) loadBoard({ quiet: true });
+      if (active) {
+        loadBoard({ quiet: true });
+        if (viewMode === 'scratch' && !scratch.isTypingInScratch()) scratch.load({ quiet: true });
+      }
     }, ok => {
-      if (ok && active) loadBoard({ quiet: true });
+      if (ok && active) {
+        loadBoard({ quiet: true });
+        if (viewMode === 'scratch' && !scratch.isTypingInScratch()) scratch.load({ quiet: true });
+      }
     }, '/api/owner/events', ['board']);
   }
-  if (active && !was) loadBoard();
+  if (active && !was) {
+    loadBoard();
+    if (viewMode === 'scratch') scratch.load();
+  }
 }
 
 function isEditingInView() {
   const el = document.activeElement;
-  return Boolean(draggingId || dirtyBody !== null || dirtyTitle !== null
+  return Boolean(draggingId || dirtyBody !== null || dirtyTitle !== null || scratch.isTypingInScratch()
     || (el && root.contains(el) && el.matches('input, textarea, select') && !el.closest('#bd-filters')));
 }
 
@@ -192,12 +222,6 @@ async function fillSelected() {
   if (!findItem(id)?.trimmed) return;
   try { mergeUpdatedItem((await api.get(`${API}/items/${encodeURIComponent(id)}`)).item); }
   catch (err) { toast(err.message || 'Could not open the card'); }
-}
-
-/** Open one card, from an alert on any page. */
-export function openCard(id) {
-  wantedId = id;
-  if (boardData && active) loadBoard({ quiet: true });
 }
 
 async function loadBoard({ quiet = false } = {}) {
@@ -210,10 +234,7 @@ async function loadBoard({ quiet = false } = {}) {
     loadError = err.message || 'Could not load board.';
   } finally {
     loading = false;
-    const wanted = wantedId && findItem(wantedId);
-    if (boardData) wantedId = null;
-    if (wanted) { viewMode = wanted.stage === 'done' ? 'completed' : 'board'; selectItem(wanted.id); }
-    else if (quiet && isEditingInView()) renderBar();
+    if (quiet && isEditingInView()) renderBar();
     else render();
   }
 }
@@ -281,6 +302,7 @@ function mountShell() {
       <div class="bd-main" id="bd-main"></div>
       <div class="bd-drawer-backdrop" id="bd-drawer-bg" hidden></div>
       <div class="bd-modal-backdrop" id="bd-modal-bg" hidden></div>
+      <div class="bd-modal-backdrop" id="bd-lightbox-bg" hidden></div>
     </div>
   `;
 }
@@ -295,16 +317,24 @@ function render() {
   renderMain();
   renderDrawer();
   renderReviewModal();
+  scratch.renderLightbox();
 }
 
 function renderBar() {
   const doneCnt = itemsList().filter(i => i.stage === 'done').length;
+  const scCounts = scratch.getCounts() || boardData?.scratch_counts || { open: 0, review: 0 };
+  const scReview = scCounts.review || 0;
+  const scOpen = scCounts.open || 0;
+  const scBadge = scReview
+    ? `<span class="bd-cnt bd-cnt--warn" title="${scReview} ready for your review">${scReview}</span>`
+    : (scOpen ? `<span class="bd-cnt">${scOpen}</span>` : '');
   const tab = (id, label) => `<button class="bd-tab" type="button" role="tab" data-bd-view="${id}" aria-selected="${viewMode === id}">${label}</button>`;
   $('#bd-bar', root).innerHTML = `
     <div class="bd-bar__left">
       <span class="bd-brand">${ico('unreal')}<span>Overland</span></span>
       <div class="bd-tabs" role="tablist" aria-label="Board view">
         ${tab('board', 'Board')}
+        ${tab('scratch', `Scratchpad ${scBadge}`)}
         ${tab('completed', `Completed <span class="bd-cnt">${doneCnt}</span>`)}
       </div>
     </div>
@@ -343,6 +373,10 @@ function renderFilters() {
       <div class="bd-chips" id="bd-chips"></div>`;
   }
   const el2 = $('#bd-chips', root);
+  if (viewMode === 'scratch') {
+    scratch.renderFilterBar(el2, $('#bd-search', root));
+    return;
+  }
   if (viewMode === 'completed') {
     const unticked = itemsList().filter(i => i.stage === 'done' && untickedCount(i) && matchesText(i, doneQuery)).length;
     el2.innerHTML = `
@@ -398,9 +432,12 @@ function renderCardHtml(item) {
   for (const [kind, ch] of Object.entries(item.studio?.checks || {})) if (!ch.ok) meta.push(`<span class="bd-bad">${esc(kind)} failed</span>`);
   const line = isSentBack(item) ? `Sent back, waiting for ${esc(AGENT_LABELS[agentOf(item)])}`
     : isLanding(item) ? 'Not on main yet' : '';
+  const scPill = item.scratch_total
+    ? `<button class="bd-pill ${item.scratch_review ? 'bd-pill--mike' : 'bd-pill--studio'} bd-pill--btn" type="button" data-bd-open-scratch="${esc(item.id)}" title="Open in Scratchpad">${ico('spark')}<span>${item.scratch_review ? `${item.scratch_review} to pick` : `${item.scratch_total} scratchpad`}</span></button>`
+    : '';
   return `
     <article class="bd-card${item.id === selectedId ? ' is-selected' : ''}" ${cardAttrs(item)}>
-      ${mikePill(item)}
+      ${mikePill(item) || scPill ? `<div class="bd-card__meta">${mikePill(item)}${scPill}</div>` : ''}
       <div class="bd-card__title">${esc(item.title)}</div>
       <div class="bd-card__line">${meta.join('')}<time title="Last change">${esc(item.updated_at ? shortAgo(item.updated_at) : '')}</time></div>
       ${line ? `<div class="bd-card__note">${line}</div>` : ''}
@@ -460,6 +497,7 @@ function renderMain() {
     return;
   }
 
+  if (viewMode === 'scratch') { el.innerHTML = scratch.renderMainHtml(); return; }
   if (viewMode === 'completed') { el.innerHTML = renderCompleted(); return; }
 
   const items = openItems();
@@ -602,6 +640,7 @@ function renderDetailInner(item) {
     return '';
   })();
 
+  const taskId = item.linked_task_id || item.id;
   const propsHtml = editable ? `
     <div class="bd-props">
       <label class="bd-prop">
@@ -641,7 +680,7 @@ function renderDetailInner(item) {
     <div class="bd-props">
       <div class="bd-prop"><span>Stage</span><strong>${esc(STAGE_LABELS[item.stage] || item.stage)}</strong></div>
       <div class="bd-prop"><span>Assignee</span><strong>${esc(item.assignee)}</strong></div>
-      <div class="bd-prop"><span>Task ID</span><strong>${esc(item.linked_task_id || item.id)}</strong></div>
+      <div class="bd-prop"><span>Task ID</span><div class="bd-copy-row"><strong>${esc(taskId)}</strong><button class="bd-copy-btn" type="button" data-bd-copy="${esc(taskId)}" title="Copy task ID" aria-label="Copy task ID">${ico('copy')}</button></div></div>
       <div class="bd-prop"><span>Updated</span><strong>${esc(item.updated_at ? ago(item.updated_at) : '—')}</strong></div>
     </div>
   `;
@@ -720,15 +759,20 @@ function renderDrawer() {
     ? stageBtn(item, 'in_progress', 'Back to in progress') + stageBtn(item, 'review', 'Back to review')
     : isSentBack(item) ? stageBtn(item, 'review', 'Back to review') : '';
   const top = $('.bd-drawer', bg)?.dataset.for === item.id ? $('.bd-drawer__body', bg).scrollTop : 0;
+  const headerId = item.linked_task_id || item.id;
   bg.hidden = false;
   bg.innerHTML = `
     <aside class="bd-drawer${item.stage === 'review' ? ' bd-drawer--review' : ''}" data-for="${esc(item.id)}" role="dialog" aria-label="${esc(item.title)}">
       <header class="bd-drawer__head">
         <div class="bd-drawer__head-l">
           <button class="bd-btn bd-btn--sm" type="button" data-bd-close>${ico('back')}<span>Close</span></button>
-          <span class="bd-card__id">${esc(item.linked_task_id || item.id)}</span>
+          <span class="bd-card__id">${esc(headerId)}</span>
+          <button class="bd-copy-btn" type="button" data-bd-copy="${esc(headerId)}" title="Copy task ID" aria-label="Copy task ID">${ico('copy')}</button>
         </div>
         <div class="bd-drawer__head-r">
+          <button class="bd-btn bd-btn--sm${item.scratch_review ? ' bd-btn--warn bd-btn--on' : ''}" type="button" data-bd-open-scratch="${esc(item.id)}" title="Compare options or request variations in Scratchpad">
+            ${ico('spark')}<span>${item.scratch_total ? `Scratchpad (${item.scratch_total})` : 'Ask for options'}</span>
+          </button>
           ${reviewActionBtn}
           ${editable && item.stage !== 'review' ? `<button class="bd-btn bd-btn--sm bd-btn--warn${item.needs_mike ? ' bd-btn--on' : ''}" type="button" data-bd-toggle-mike>Needs Mike</button>` : ''}
           ${editable ? `<button class="bd-btn bd-btn--sm bd-btn--bad${deleteArmedId === item.id ? ' is-armed' : ''}" type="button" data-bd-delete>${deleteArmedId === item.id ? 'Confirm delete' : 'Delete'}</button>` : ''}
@@ -784,7 +828,6 @@ function selectItem(id, { defaultTab = null } = {}) {
   else specTab = 'preview';
   render();
   if (item?.trimmed) fillSelected().then(() => { if (selectedId === id) render(); });
-  dispatchEvent(new CustomEvent('board:open', { detail: id }));     // its alert has done its job (board-alerts.js)
 }
 
 function closeDrawer() {
@@ -910,13 +953,63 @@ async function openReview(filename) {
   renderReviewModal();
 }
 
+async function copyTaskId(text, btn) {
+  const str = String(text ?? '');
+  let ok = false;
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(str); ok = true; } catch { /* fallback below */ }
+  }
+  if (!ok) {
+    const ta = document.createElement('textarea');
+    ta.value = str;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
+    document.body.append(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, str.length);
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+  }
+  if (ok) {
+    toast(`Copied ${str}`);
+    if (btn) {
+      btn.classList.add('is-copied');
+      btn.innerHTML = ico('check');
+      setTimeout(() => {
+        btn.classList.remove('is-copied');
+        btn.innerHTML = ico('copy');
+      }, 1500);
+    }
+  } else {
+    toast('Could not copy automatically');
+  }
+}
+
 // ---- Event delegation ----
 
 function bindEvents() {
   root.addEventListener('click', async e => {
+    const copyBtn = e.target.closest('[data-bd-copy]');
+    if (copyBtn) {
+      copyTaskId(copyBtn.dataset.bdCopy, copyBtn);
+      return;
+    }
+
     const viewBtn = e.target.closest('[data-bd-view]');
     if (viewBtn) {
       viewMode = viewBtn.dataset.bdView;
+      if (viewMode === 'scratch') scratch.load();
+      render();
+      return;
+    }
+
+    const scCardBtn = e.target.closest('[data-bd-open-scratch]');
+    if (scCardBtn) {
+      const targetItemId = scCardBtn.dataset.bdOpenScratch;
+      closeDrawer();
+      viewMode = 'scratch';
+      scratch.load({ quiet: false }).then(() => scratch.openForCard(targetItemId));
       render();
       return;
     }
@@ -958,6 +1051,7 @@ function bindEvents() {
 
     if (e.target.closest('[data-bd-refresh]')) {
       loadBoard();
+      if (viewMode === 'scratch') scratch.load();
       return;
     }
 
@@ -1073,6 +1167,7 @@ function bindEvents() {
 
   root.addEventListener('input', e => {
     if (e.target.id === 'bd-search') {
+      if (viewMode === 'scratch') return;
       if (viewMode === 'completed') doneQuery = e.target.value; else query = e.target.value;
       renderFilters();
       renderStagePills();
@@ -1215,8 +1310,12 @@ function bindEvents() {
   document.addEventListener('keydown', e => {
     if (!active) return;
     if (e.key === 'Escape') {
+      if (scratch.closeLightbox()) return;
       if (reviewModal) { reviewModal = null; renderReviewModal(); }
       else if (selectedId) closeDrawer();
+    } else if (scratch.hasLightbox() && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      scratch.stepLightbox(e.key === 'ArrowRight' ? 1 : -1);
     } else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-bd-card]')) {
       e.preventDefault();
       selectItem(e.target.dataset.bdCard);

@@ -11,6 +11,12 @@ Usage:
   board move <id> <stage>                              Move a Citadel card to another stage
   board check <id> <line-index>                        Toggle a Markdown checkbox on a Citadel card
   board comment <id> "Message" [--as claude|gemini|mike] [--needs-mike]
+  board scratch ls [--status review] [--card <id>]     List Scratchpad review rounds
+  board scratch show <round-id> [--json]               Show options, verdicts, and Mike's feedback
+  board scratch new "Title" [--card <id>] [--prompt "..."] [--for claude|gemini] [--as ...]
+  board scratch add-option <round-id> "Label" [--file path] [--note "..."] [--as ...]
+  board scratch ready <round-id>                       Mark options ready for Mike (triggers alert)
+  board scratch status <round-id> <status>             Update round status
 """
 from __future__ import annotations
 
@@ -75,6 +81,46 @@ def api_request(cfg: dict[str, str], method: str, path: str, body: dict[str, Any
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        detail = raw
+        try:
+            detail = json.loads(raw).get("detail", raw)
+        except ValueError:
+            pass
+        _die(f"HTTP {exc.code}: {detail}")
+    except urllib.error.URLError as exc:
+        _die(f"could not reach Citadel at {cfg['url']}: {exc.reason}")
+
+
+def api_upload(
+    cfg: dict[str, str],
+    path: str,
+    file_path: Path,
+    *,
+    label: str = "",
+    notes: str = "",
+    author: str = "mike",
+) -> Any:
+    if not file_path.is_file():
+        _die(f"file not found: {file_path}")
+    raw_bytes = file_path.read_bytes()
+    url = f"{cfg['url'].rstrip('/')}{path}"
+    headers = {
+        "Cookie": f"hub_device={cfg['cookie']}",
+        "X-Hub": "1",
+        "User-Agent": f"citadel-board-cli/1.0 ({socket.gethostname()})",
+        "X-Filename": urllib.parse.quote(file_path.name),
+        "X-Label": urllib.parse.quote(label),
+        "X-Notes": urllib.parse.quote(notes),
+        "X-Author": urllib.parse.quote(author),
+        "Content-Type": "application/octet-stream",
+    }
+    req = urllib.request.Request(url, data=raw_bytes, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as exc:
@@ -300,6 +346,116 @@ def cmd_comment(args: argparse.Namespace) -> None:
     print(f"Posted comment {res['comment']['id']} on {res['comment']['item_id']} as {res['comment']['author']}")
 
 
+def cmd_scratch_ls(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    qs = [f"project={urllib.parse.quote(args.project)}"]
+    if args.all:
+        qs.append("archived=true")
+    if args.status:
+        qs.append(f"status={urllib.parse.quote(args.status)}")
+    if args.card:
+        qs.append(f"item_id={urllib.parse.quote(args.card)}")
+    data = api_request(cfg, "GET", f"/api/owner/board/scratch?{'&'.join(qs)}")
+    rounds = data.get("rounds", [])
+    if args.json:
+        print(json.dumps(rounds, indent=2))
+        return
+    if not rounds:
+        print("No matching scratchpad rounds.")
+        return
+    for r in rounds:
+        card_s = f" [{r['item_task_id'] or r['item_id']}]" if r.get("item_id") else ""
+        picks = f" ({r['pick_count']} picked)" if r.get("pick_count") else ""
+        print(f"{r['id']:<12} {r['status']:<10} {r['assignee']:<10} {r['option_count']:>2} opts  {r['title']}{card_s}{picks}")
+
+
+def cmd_scratch_show(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    q = urllib.parse.quote(args.round_id)
+    r = api_request(cfg, "GET", f"/api/owner/board/scratch/{q}")["round"]
+    if args.json:
+        print(json.dumps(r, indent=2))
+        return
+    print(f"# {r['title']}")
+    print(f"ID: {r['id']} | Status: {r['status']} | Assignee: {r['assignee']} | Created by: {r['created_by']}")
+    if r.get("item_id"):
+        print(f"Linked card: {r.get('item_title') or r['item_id']} ({r.get('item_task_id') or r['item_id']})")
+    if r.get("prompt"):
+        print("\n--- Prompt ---")
+        print(r["prompt"])
+    print("\n--- Options ---")
+    opts = r.get("options") or []
+    if not opts:
+        print("(none yet)")
+    for idx, o in enumerate(opts):
+        letter = chr(65 + (idx % 26))
+        v = o["verdict"].upper() if o["verdict"] != "none" else "    "
+        fname = f" [{o['file_name']}]" if o.get("file_name") else ""
+        print(f"  {letter}. [{v:<6}] {o['label']}{fname} ({o['kind']}, id={o['id']})")
+        if o.get("notes"):
+            print(f"       Notes:    {o['notes']}")
+        if o.get("feedback"):
+            print(f"       Feedback: {o['feedback']}")
+    if r.get("feedback"):
+        print("\n--- Overall Feedback ---")
+        print(r["feedback"])
+
+
+def cmd_scratch_new(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    prompt = _read_body_arg(args.prompt, args.prompt_file) or ""
+    payload = {
+        "project_slug": args.project,
+        "title": args.title,
+        "item_id": args.card or "",
+        "prompt": prompt,
+        "status": args.status,
+        "assignee": args.assignee,
+        "created_by": args.author,
+    }
+    res = api_request(cfg, "POST", "/api/owner/board/scratch", payload)
+    r = res["round"]
+    print(f"Created scratchpad {r['id']} ({r['status']}): {r['title']}")
+
+
+def cmd_scratch_add_option(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    q = urllib.parse.quote(args.round_id)
+    if args.file:
+        res = api_upload(
+            cfg,
+            f"/api/owner/board/scratch/{q}/options/upload",
+            Path(args.file),
+            label=args.label,
+            notes=args.note or "",
+            author=args.author,
+        )
+    else:
+        res = api_request(
+            cfg,
+            "POST",
+            f"/api/owner/board/scratch/{q}/options",
+            {"label": args.label, "notes": args.note or "", "added_by": args.author},
+        )
+    o = res["option"]
+    extra = f" ({o['file_name']})" if o.get("file_name") else ""
+    print(f"Added option {o['id']} to {o['round_id']}: {o['label']}{extra}")
+
+
+def cmd_scratch_ready(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    q = urllib.parse.quote(args.round_id)
+    r = api_request(cfg, "PATCH", f"/api/owner/board/scratch/{q}", {"status": "review"})["round"]
+    print(f"Scratchpad {r['id']} marked ready for Mike ({r['option_count']} options)")
+
+
+def cmd_scratch_status(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    q = urllib.parse.quote(args.round_id)
+    r = api_request(cfg, "PATCH", f"/api/owner/board/scratch/{q}", {"status": args.status})["round"]
+    print(f"Scratchpad {r['id']} -> {r['status']}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="board", description="Citadel Project Board CLI")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -373,6 +529,50 @@ def build_parser() -> argparse.ArgumentParser:
     p_cm.add_argument("--needs-mike", action="store_true")
     p_cm.add_argument("--clear-needs-mike", action="store_true")
     p_cm.set_defaults(func=cmd_comment)
+
+    p_sc = sub.add_parser("scratch", help="Design scratchpad: upload options, inspect picks & feedback")
+    sc_sub = p_sc.add_subparsers(dest="scratch_cmd", required=True)
+
+    p_scls = sc_sub.add_parser("ls", help="List scratchpad review rounds")
+    p_scls.add_argument("--project", default="overland")
+    p_scls.add_argument("--status", choices=("request", "review", "revisions", "decided", "archived"))
+    p_scls.add_argument("--card", default=None, help="Filter by linked card or studio task id")
+    p_scls.add_argument("--all", action="store_true", help="Include archived rounds")
+    p_scls.add_argument("--json", action="store_true")
+    p_scls.set_defaults(func=cmd_scratch_ls)
+
+    p_scsh = sc_sub.add_parser("show", help="Show options, verdicts, and Mike's feedback for a round")
+    p_scsh.add_argument("round_id")
+    p_scsh.add_argument("--json", action="store_true")
+    p_scsh.set_defaults(func=cmd_scratch_show)
+
+    p_scnew = sc_sub.add_parser("new", help="Create a new scratchpad round")
+    p_scnew.add_argument("title")
+    p_scnew.add_argument("--project", default="overland")
+    p_scnew.add_argument("--card", default="", help="Linked card or studio task id")
+    p_scnew.add_argument("--prompt", default=None)
+    p_scnew.add_argument("--prompt-file", default=None)
+    p_scnew.add_argument("--for", dest="assignee", default="unassigned", choices=("unassigned", "mike", "claude", "gemini"))
+    p_scnew.add_argument("--status", default="request", choices=("request", "review", "revisions", "decided"))
+    p_scnew.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini"))
+    p_scnew.set_defaults(func=cmd_scratch_new)
+
+    p_scopt = sc_sub.add_parser("add-option", help="Add a text or media file option to a scratchpad round")
+    p_scopt.add_argument("round_id")
+    p_scopt.add_argument("label")
+    p_scopt.add_argument("--file", default=None, help="Local audio, image, video, or attachment file to upload")
+    p_scopt.add_argument("--note", default="", help="Short description or CC0 attribution")
+    p_scopt.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini"))
+    p_scopt.set_defaults(func=cmd_scratch_add_option)
+
+    p_scrdy = sc_sub.add_parser("ready", help="Mark a scratchpad round ready for Mike's review")
+    p_scrdy.add_argument("round_id")
+    p_scrdy.set_defaults(func=cmd_scratch_ready)
+
+    p_scst = sc_sub.add_parser("status", help="Change a scratchpad round's status")
+    p_scst.add_argument("round_id")
+    p_scst.add_argument("status", choices=("request", "review", "revisions", "decided", "archived"))
+    p_scst.set_defaults(func=cmd_scratch_status)
 
     return p
 

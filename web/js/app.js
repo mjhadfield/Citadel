@@ -13,7 +13,6 @@ import * as routines from './routines.js';
 import * as schedule from './schedule.js';
 import * as padd from './padd.js';
 import * as board from './board.js';
-import * as boardAlerts from './board-alerts.js';   // what waits for Mike on the Unreal board: menu count and alerts
 import * as motion from './motion.js';
 import './volume.js';                      // the header's GoXLR volume buttons (Line out, Vinyl)
 
@@ -1403,7 +1402,6 @@ if (savedGaming) {
 setInterval(() => { if (!gamingMode) { tickClock(); tickUptimes(); } }, 1000);
 pollMonitoring();
 setInterval(pollMonitoring, 2000);
-boardAlerts.start();
 
 api.subscribe(changed, ok => {
   liveOk = ok;

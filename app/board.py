@@ -333,9 +333,16 @@ def get_board(project_slug: str = "overland", *, include_archived: bool = False,
             continue
         items.append(item)
 
+    from . import board_scratch
+    scratch_by_item, scratch_counts = board_scratch.summary_by_item(project_slug)
+
     for item in items:
         item["area"] = area_of(item["tags"], item["files"])
         item["review"] = None
+        sc = scratch_by_item.get(item["id"])
+        item["scratch_open"] = sc["open"] if sc else 0
+        item["scratch_review"] = sc["review"] if sc else 0
+        item["scratch_total"] = sc["total"] if sc else 0
         if item["stage"] == "review":       # reaching Review is what asks for Mike, whatever the card's own flag says
             item["needs_mike"] = True
             item["review"] = review_summary(item["comments"])
@@ -356,6 +363,7 @@ def get_board(project_slug: str = "overland", *, include_archived: bool = False,
         "items": items,
         "counts": counts,
         "needs_mike": needs_mike_count,
+        "scratch_counts": scratch_counts,
         "studio": {
             "available": bool(studio_snap.get("available")),
             "error": studio_snap.get("error"),
@@ -389,6 +397,8 @@ def attention() -> dict[str, Any]:
             # Submitted but not on main yet: the agent is about to land it, so there is nothing to play.
             "alert": kind != "review" or studio.get("status") in (None, "landed"),
         })
+    from . import board_scratch
+    out.extend(board_scratch.attention_items())
     return {"count": len(out), "items": out}
 
 
@@ -584,6 +594,7 @@ def delete_item(item_id: str) -> None:
         if cur.rowcount == 0:
             raise BoardError("Card not found.")
         con.execute("DELETE FROM board_comments WHERE item_id = ?", (item_id,))
+        con.execute("UPDATE board_scratch_rounds SET item_id = '' WHERE item_id = ?", (item_id,))
 
 
 def toggle_check(item_id: str, line_index: int) -> dict[str, Any]:

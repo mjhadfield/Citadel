@@ -16,6 +16,8 @@ from app import board, board_studio, config, db
 @pytest.fixture(autouse=True)
 def _clean_board():
     with db.db() as con:
+        con.execute("DELETE FROM board_scratch_options")
+        con.execute("DELETE FROM board_scratch_rounds")
         con.execute("DELETE FROM board_comments")
         con.execute("DELETE FROM board_items")
         con.execute("DELETE FROM board_studio_reviews")
@@ -471,3 +473,150 @@ def test_summary_in_one_line_and_areas():
     assert board.area_of(["feature", "gameplay", "vehicles"], []) == "Gameplay"
     assert board.area_of([], ["docs/assets.md", "Content/Maps"]) == "World"
     assert board.area_of([], ["tools/studio"]) == "Project"
+
+
+def test_scratchpad_guest_blocked(guest_client):
+    assert guest_client.get("/api/owner/board/scratch").status_code == 403
+    assert guest_client.post("/api/owner/board/scratch", json={"title": "Nope"}, headers={"X-Hub": "1"}).status_code == 403
+
+
+def test_scratchpad_round_media_verdicts_attention_and_incorporate(owner_client):
+    from app import board_scratch
+
+    # Create a board card to link against
+    card = owner_client.post("/api/owner/board/items", json={
+        "title": "Audio: Vehicles & UK Ambience",
+        "stage": "in_progress",
+        "assignee": "gemini",
+        "tags": ["audio"],
+    }).json()["item"]
+
+    # Create a scratchpad round linked to that card
+    r = owner_client.post("/api/owner/board/scratch", json={
+        "title": "Car engine loop & UK horn options",
+        "item_id": card["id"],
+        "prompt": "Need 2 warmer engine loops and 1 horn.",
+        "assignee": "gemini",
+        "status": "request",
+        "created_by": "mike",
+    })
+    assert r.status_code == 201, r.text
+    rnd = r.json()["round"]
+    rid = rnd["id"]
+    assert rnd["item_id"] == card["id"]
+    assert rnd["item_title"] == "Audio: Vehicles & UK Ambience"
+    assert rnd["status"] == "request"
+
+    # Upload an audio option (WAV) and an image option (PNG) and a text option
+    wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 28
+    u1 = owner_client.post(
+        f"/api/owner/board/scratch/{rid}/options/upload",
+        content=wav_bytes,
+        headers={
+            "X-Filename": "engine_warm_a.wav",
+            "X-Label": "Option A: Warm 4-cyl idle",
+            "X-Notes": "Freesound CC0 loop",
+            "X-Author": "gemini",
+        },
+    )
+    assert u1.status_code == 201, u1.text
+    opt_a = u1.json()["option"]
+    assert opt_a["kind"] == "audio"
+    assert opt_a["mime_type"] == "audio/wav"
+    assert opt_a["file_url"] == f"/api/owner/board/scratch/files/{opt_a['id']}"
+
+    # SVG must never be served inline (XSS defence in depth)
+    u_svg = owner_client.post(
+        f"/api/owner/board/scratch/{rid}/options/upload",
+        content=b"<svg><script>alert(1)</script></svg>",
+        headers={"X-Filename": "sketch.svg", "X-Label": "Vector sketch", "X-Author": "claude"},
+    )
+    assert u_svg.status_code == 201
+    opt_svg = u_svg.json()["option"]
+    assert opt_svg["kind"] == "file"
+    f_svg = owner_client.get(opt_svg["file_url"])
+    assert f_svg.status_code == 200
+    assert "attachment" in f_svg.headers["content-disposition"]
+    assert "sandbox" in f_svg.headers["content-security-policy"]
+    assert f_svg.headers["x-content-type-options"] == "nosniff"
+
+    # Empty upload rejected
+    assert owner_client.post(
+        f"/api/owner/board/scratch/{rid}/options/upload",
+        content=b"",
+        headers={"X-Filename": "empty.wav"},
+    ).status_code == 400
+
+    # Audio serves inline cleanly
+    f_wav = owner_client.get(opt_a["file_url"])
+    assert f_wav.status_code == 200
+    assert f_wav.content == wav_bytes
+    assert "inline" in f_wav.headers["content-disposition"]
+
+    # Add a text/design option
+    u2 = owner_client.post(f"/api/owner/board/scratch/{rid}/options", json={
+        "label": "Option B: Deeper dual-tone horn",
+        "notes": "Classic UK hatchback horn",
+        "added_by": "gemini",
+    })
+    assert u2.status_code == 201
+    opt_b = u2.json()["option"]
+    assert opt_b["kind"] == "text"
+
+    # Mark ready for Mike -> appears in board.attention() and board card scratch_review count
+    ready = owner_client.patch(f"/api/owner/board/scratch/{rid}", json={"status": "review"})
+    assert ready.status_code == 200
+    assert ready.json()["round"]["status"] == "review"
+
+    att = owner_client.get("/api/owner/board/attention").json()["items"]
+    sc_att = [a for a in att if a["kind"] == "scratch" and a["id"] == rid]
+    assert len(sc_att) == 1
+    assert sc_att[0]["alert"] is True
+
+    board_snap = owner_client.get("/api/owner/board").json()
+    assert board_snap["scratch_counts"]["review"] == 1
+    card_row = next(i for i in board_snap["items"] if i["id"] == card["id"])
+    assert card_row["scratch_review"] == 1 and card_row["scratch_open"] == 1
+
+    # Multi-pick verdicts + per-option notes
+    p1 = owner_client.patch(f"/api/owner/board/scratch/options/{opt_a['id']}", json={
+        "verdict": "pick", "feedback": "Great warm idle loop",
+    })
+    assert p1.status_code == 200
+    p2 = owner_client.patch(f"/api/owner/board/scratch/options/{opt_b['id']}", json={
+        "verdict": "pick", "feedback": "Spot on for the horn",
+    })
+    assert p2.status_code == 200
+    p3 = owner_client.patch(f"/api/owner/board/scratch/options/{opt_svg['id']}", json={
+        "verdict": "reject", "feedback": "Not needed",
+    })
+    assert p3.status_code == 200
+    assert p3.json()["round"]["pick_count"] == 2
+    assert p3.json()["round"]["reject_count"] == 1
+
+    # Incorporate picks -> marks decided, clears attention alert, and posts structured summary to linked card
+    inc = owner_client.post(f"/api/owner/board/scratch/{rid}/incorporate", json={
+        "status": "decided",
+        "feedback": "Go ahead and wire both picks into AOverlandCar.",
+        "post_to_card": True,
+    })
+    assert inc.status_code == 200, inc.text
+    assert inc.json()["round"]["status"] == "decided"
+    assert inc.json()["comment"] is not None
+    assert "Option A: Warm 4-cyl idle" in inc.json()["comment"]["body"]
+    assert "Option B: Deeper dual-tone horn" in inc.json()["comment"]["body"]
+    assert "Go ahead and wire both picks" in inc.json()["comment"]["body"]
+
+    att_after = owner_client.get("/api/owner/board/attention").json()["items"]
+    assert not any(a["id"] == rid for a in att_after)
+
+    # Deleting the linked board card unlinks the scratchpad round without deleting it
+    assert owner_client.delete(f"/api/owner/board/items/{card['id']}").status_code == 200
+    assert owner_client.get(f"/api/owner/board/scratch/{rid}").json()["round"]["item_id"] == ""
+
+    # Deleting the round cleans up stored media files on disk
+    stored_files = list(board_scratch.scratch_dir().glob("o-*"))
+    assert len(stored_files) >= 2
+    assert owner_client.delete(f"/api/owner/board/scratch/{rid}").status_code == 200
+    assert owner_client.get(f"/api/owner/board/scratch/{rid}").status_code == 404
+    assert not any(f.exists() for f in stored_files)

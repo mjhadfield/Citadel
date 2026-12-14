@@ -546,7 +546,10 @@
       var counts = { idea: 0, spec: 0, ready: 0, in_progress: 0, review: 0, done: 0 };
       var nm = 0;
       st.items.forEach(function (i) { if (counts[i.stage] !== undefined) counts[i.stage]++; if (i.needs_mike && i.stage !== 'done') nm++; });
-      return Promise.resolve(reply(200, { project: st.project, projects: st.projects, items: st.items, counts: counts, needs_mike: nm, studio: st.studio }));
+      return Promise.resolve(reply(200, { project: st.project, projects: st.projects, items: st.items, counts: counts, needs_mike: nm, scratch_counts: { request: 0, review: 0, revisions: 0, decided: 0, open: 0 }, studio: st.studio }));
+    }
+    if (sub === '/scratch' && method === 'GET') {
+      return Promise.resolve(reply(200, { rounds: [], counts: { request: 0, review: 0, revisions: 0, decided: 0, archived: 0, open: 0 } }));
     }
     if (sub === '/attention' && method === 'GET') {
       var waiting = st.items.filter(function (i) { return i.needs_mike && i.stage !== 'done'; });

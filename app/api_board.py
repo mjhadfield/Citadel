@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from typing import Literal
+from urllib.parse import quote, unquote
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import auth, board, board_studio, notify
+from . import auth, board, board_scratch, board_studio, notify
 
 router = APIRouter(prefix="/api/owner/board", dependencies=[Depends(auth.require_owner)])
 
@@ -14,6 +16,8 @@ Stage = Literal["idea", "spec", "ready", "in_progress", "review", "done"]
 Assignee = Literal["unassigned", "mike", "claude", "gemini"]
 Priority = Literal["low", "normal", "high", "urgent"]
 Author = Literal["mike", "claude", "gemini"]
+ScratchStatus = Literal["request", "review", "revisions", "decided", "archived"]
+ScratchVerdict = Literal["none", "pick", "maybe", "reject"]
 
 
 class ItemCreateIn(BaseModel):
@@ -190,3 +194,196 @@ async def get_review(filename: str):
         return board_studio.read_review_file(filename)
     except board_studio.StudioError as exc:
         raise _err(exc) from None
+
+
+# ---- Scratchpad (design review & option variations) ----------------------------------------------
+
+class ScratchRoundCreateIn(BaseModel):
+    project_slug: str = Field("overland", max_length=40)
+    title: str = Field(min_length=1, max_length=160)
+    prompt: str = Field("", max_length=40_000)
+    item_id: str = Field("", max_length=80)
+    status: ScratchStatus = "request"
+    assignee: Assignee = "unassigned"
+    created_by: Author = "mike"
+
+
+class ScratchRoundPatchIn(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=160)
+    prompt: str | None = Field(None, max_length=40_000)
+    item_id: str | None = Field(None, max_length=80)
+    status: ScratchStatus | None = None
+    assignee: Assignee | None = None
+    feedback: str | None = Field(None, max_length=20_000)
+
+
+class ScratchIncorporateIn(BaseModel):
+    status: Literal["decided", "revisions"] = "decided"
+    feedback: str | None = Field(None, max_length=20_000)
+    post_to_card: bool = True
+
+
+class ScratchOptionCreateIn(BaseModel):
+    label: str = Field(min_length=1, max_length=160)
+    notes: str = Field("", max_length=20_000)
+    added_by: Author = "mike"
+
+
+class ScratchOptionPatchIn(BaseModel):
+    label: str | None = Field(None, min_length=1, max_length=160)
+    notes: str | None = Field(None, max_length=20_000)
+    verdict: ScratchVerdict | None = None
+    feedback: str | None = Field(None, max_length=10_000)
+    position: int | None = Field(None, ge=0, le=10_000)
+
+
+def _scratch_file_headers(filename: str, *, inline: bool) -> dict[str, str]:
+    safe_ascii = (
+        filename.encode("ascii", "ignore").decode("ascii").replace('"', "").replace("\r", "").replace("\n", "")
+        or "file"
+    )
+    disp = "inline" if inline else "attachment"
+    return {
+        "Content-Disposition": f'{disp}; filename="{safe_ascii}"; filename*=UTF-8\'\'{quote(filename)}',
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, max-age=3600" if inline else "no-store",
+    }
+
+
+@router.get("/scratch")
+async def list_scratch_rounds(
+    project: str = "overland",
+    archived: bool = False,
+    item_id: str | None = None,
+    status: str | None = None,
+):
+    return board_scratch.list_rounds(project, include_archived=archived, item_id=item_id, status=status)
+
+
+@router.get("/scratch/{round_id}")
+async def get_scratch_round(round_id: str):
+    try:
+        return {"round": board_scratch.get_round(round_id)}
+    except board_scratch.ScratchError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+
+
+@router.post("/scratch", status_code=201)
+async def create_scratch_round(data: ScratchRoundCreateIn):
+    try:
+        rnd = board_scratch.create_round(
+            project_slug=data.project_slug,
+            title=data.title,
+            prompt=data.prompt,
+            item_id=data.item_id,
+            status=data.status,
+            assignee=data.assignee,
+            created_by=data.created_by,
+        )
+    except board_scratch.ScratchError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    notify.board()
+    return {"round": rnd}
+
+
+@router.patch("/scratch/{round_id}")
+async def patch_scratch_round(round_id: str, data: ScratchRoundPatchIn):
+    fields = data.model_dump(exclude_unset=True)
+    try:
+        rnd = board_scratch.update_round(round_id, **fields) if fields else board_scratch.get_round(round_id)
+    except board_scratch.ScratchError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    notify.board()
+    return {"round": rnd}
+
+
+@router.post("/scratch/{round_id}/incorporate")
+async def incorporate_scratch_round(round_id: str, data: ScratchIncorporateIn):
+    try:
+        res = board_scratch.incorporate_round(
+            round_id,
+            status=data.status,
+            feedback=data.feedback,
+            post_to_card=data.post_to_card,
+        )
+    except board_scratch.ScratchError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    notify.board()
+    return res
+
+
+@router.delete("/scratch/{round_id}")
+async def delete_scratch_round(round_id: str):
+    try:
+        board_scratch.delete_round(round_id)
+    except board_scratch.ScratchError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    notify.board()
+    return {"ok": True}
+
+
+@router.post("/scratch/{round_id}/options", status_code=201)
+async def add_scratch_text_option(round_id: str, data: ScratchOptionCreateIn):
+    try:
+        res = board_scratch.add_text_option(round_id, label=data.label, notes=data.notes, added_by=data.added_by)
+    except board_scratch.ScratchError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    notify.board()
+    return res
+
+
+@router.post("/scratch/{round_id}/options/upload", status_code=201)
+async def upload_scratch_option_file(round_id: str, request: Request):
+    """Raw streaming upload (matches PADD / appearance — no multipart dependency)."""
+    raw_name = unquote(request.headers.get("x-filename", "")).strip() or "upload.bin"
+    label = unquote(request.headers.get("x-label", "")).strip()
+    notes = unquote(request.headers.get("x-notes", "")).strip()
+    author = unquote(request.headers.get("x-author", "")).strip() or "mike"
+    try:
+        res = await board_scratch.save_option_file(
+            round_id,
+            request.stream(),
+            filename=raw_name,
+            label=label,
+            notes=notes,
+            added_by=author,
+        )
+    except board_scratch.ScratchError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    notify.board()
+    return res
+
+
+@router.patch("/scratch/options/{option_id}")
+async def patch_scratch_option(option_id: str, data: ScratchOptionPatchIn):
+    fields = data.model_dump(exclude_unset=True)
+    try:
+        res = board_scratch.update_option(option_id, **fields)
+    except board_scratch.ScratchError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    notify.board()
+    return res
+
+
+@router.delete("/scratch/options/{option_id}")
+async def delete_scratch_option(option_id: str):
+    try:
+        res = board_scratch.delete_option(option_id)
+    except board_scratch.ScratchError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    notify.board()
+    return res
+
+
+@router.get("/scratch/files/{option_id}")
+async def get_scratch_option_file(option_id: str, download: bool = False):
+    try:
+        path, filename, mime, inline = board_scratch.resolve_option_file(option_id)
+    except board_scratch.ScratchError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    return FileResponse(
+        path,
+        media_type=mime,
+        headers=_scratch_file_headers(filename, inline=inline and not download),
+    )
