@@ -396,6 +396,7 @@ html[data-mode="day"] .vol-btn { --vol-fill: color-mix(in srgb, var(--accent) 55
 .proj__name { font-weight: 600; color: var(--silver-hi); display: flex; align-items: center; gap: 8px; }
 .proj__desc { font-family: var(--font-mono); font-size: 11px; color: var(--silver-dim); }
 .proj__act { display: flex; gap: 6px; align-items: center; }
+.proj-all { display: flex; justify-content: flex-end; gap: 6px; padding: 8px 16px 2px; }
 
 /* ---- Link tiles --------------------------------------------------------- */
 /* Chamfer sits on ::before behind the tile's content so animated .dot--ok children don't trigger per-frame clip-path

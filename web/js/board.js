@@ -256,16 +256,30 @@ function isSentBack(item) {
   return Boolean(item?.studio?.sent_back);
 }
 
+function allowedStudioStages(item) {
+  const st = item?.studio;
+  if (!st) return [];
+  const linked = item.source === 'linked';
+  if (st.status === 'landed') return ['in_progress', 'review', 'done'];
+  if (st.status === 'dropped') return ['done'];
+  if (st.sent_back) return ['ready', 'in_progress', 'review'];
+  if (st.status === 'open' || st.status === 'active') return [...(linked ? ['idea', 'spec'] : []), 'ready', 'in_progress', 'done'];
+  if (st.status === 'review') return ['ready', 'review', 'done'];
+  return [item.stage];
+}
+
+function canReassignStudio(item) {
+  return Boolean(item?.studio && (item.studio.status === 'open' || item.studio.status === 'active'));
+}
+
 function canDragItem(item) {
-  return Boolean(item && (item.source === 'board' || isLandedStudio(item) || isSentBack(item)));
+  return Boolean(item && (item.source === 'board' || allowedStudioStages(item).length > 1));
 }
 
 function canDropInStage(item, stage) {
   if (!item || item.stage === stage) return false;
   if (item.source === 'board') return true;
-  if (isLandedStudio(item)) return ['in_progress', 'review', 'done'].includes(stage);
-  if (isSentBack(item)) return stage === 'review';
-  return false;
+  return allowedStudioStages(item).includes(stage);
 }
 
 const needsMike = item => item.needs_mike && item.stage !== 'done';
@@ -497,7 +511,11 @@ function renderMain() {
     return;
   }
 
-  if (viewMode === 'scratch') { el.innerHTML = scratch.renderMainHtml(); return; }
+  if (viewMode === 'scratch') {
+    el.innerHTML = scratch.renderMainHtml();
+    scratch.afterRender(el);
+    return;
+  }
   if (viewMode === 'completed') { el.innerHTML = renderCompleted(); return; }
 
   const items = openItems();
@@ -640,7 +658,24 @@ function renderDetailInner(item) {
     return '';
   })();
 
-  const taskId = item.linked_task_id || item.id;
+  const cardId = item.id;
+  const studioStages = allowedStudioStages(item);
+  const canChangeStudioStage = studioStages.length > 1;
+  const canChangeStudioAssignee = canReassignStudio(item);
+  const studioStageHtml = canChangeStudioStage
+    ? `<label class="bd-prop"><span>Stage</span><select class="bd-select" data-bd-studio-field="stage" aria-label="Stage">${
+        STAGES.filter(s => studioStages.includes(s.id))
+          .map(s => `<option value="${s.id}"${item.stage === s.id ? ' selected' : ''}>${esc(s.label)}</option>`).join('')
+      }</select></label>`
+    : `<div class="bd-prop"><span>Stage</span><strong>${esc(STAGE_LABELS[item.stage] || item.stage)}</strong></div>`;
+  const studioAssigneeHtml = canChangeStudioAssignee
+    ? `<label class="bd-prop"><span>Assignee</span><select class="bd-select" data-bd-studio-field="assignee" aria-label="Assignee">
+        <option value="unassigned"${item.assignee === 'unassigned' ? ' selected' : ''}>Unassigned</option>
+        <option value="claude"${item.assignee === 'claude' ? ' selected' : ''}>Claude</option>
+        <option value="gemini"${item.assignee === 'gemini' ? ' selected' : ''}>Gemini</option>
+        <option value="mike"${item.assignee === 'mike' ? ' selected' : ''}>Mike</option>
+      </select></label>`
+    : `<div class="bd-prop"><span>Assignee</span><strong>${esc(AGENT_LABELS[agentOf(item)] || item.assignee)}</strong></div>`;
   const propsHtml = editable ? `
     <div class="bd-props">
       <label class="bd-prop">
@@ -678,9 +713,9 @@ function renderDetailInner(item) {
     </div>
   ` : `
     <div class="bd-props">
-      <div class="bd-prop"><span>Stage</span><strong>${esc(STAGE_LABELS[item.stage] || item.stage)}</strong></div>
-      <div class="bd-prop"><span>Assignee</span><strong>${esc(item.assignee)}</strong></div>
-      <div class="bd-prop"><span>Task ID</span><div class="bd-copy-row"><strong>${esc(taskId)}</strong><button class="bd-copy-btn" type="button" data-bd-copy="${esc(taskId)}" title="Copy task ID" aria-label="Copy task ID">${ico('copy')}</button></div></div>
+      ${studioStageHtml}
+      ${studioAssigneeHtml}
+      <div class="bd-prop"><span>Task ID</span><div class="bd-copy-row"><strong>${esc(cardId)}</strong><button class="bd-copy-btn" type="button" data-bd-copy="${esc(cardId)}" title="Copy task ID" aria-label="Copy task ID">${ico('copy')}</button></div></div>
       <div class="bd-prop"><span>Updated</span><strong>${esc(item.updated_at ? ago(item.updated_at) : '—')}</strong></div>
     </div>
   `;
@@ -727,14 +762,43 @@ function renderDetailInner(item) {
     </section>
   `;
 
+  const scratchStripHtml = renderScratchStrip(item);
+
   return `
     ${editable
       ? `<input class="bd-title-input" data-bd-title value="${esc(titleVal)}" maxlength="160" aria-label="Title">`
       : `<h2 class="bd-title-static">${esc(item.title)}</h2>`
     }
     ${reviewing ? renderReviewPanel(item) : ''}
+    ${scratchStripHtml}
     ${!reviewing || fullSpecOpen ? `${propsHtml}${studioBlock}${specSection}` : questionHtml(item)}
     ${commentsHtml}
+  `;
+}
+
+function renderScratchStrip(item) {
+  const thumbs = item.scratch_visual_thumbs || [];
+  const audioTotal = item.scratch_audio_total || 0;
+  const audioRev = item.scratch_audio_review || 0;
+  if (!thumbs.length && !audioTotal) return '';
+  return `
+    <section class="bd-sc-strip" aria-label="Linked Scratchpad previews">
+      <div class="bd-sc-strip__head">
+        <span>${ico('spark')}Scratchpad previews</span>
+        <div class="bd-sc-strip__acts">
+          ${audioTotal ? `<button class="bd-btn bd-btn--sm${audioRev ? ' bd-btn--warn bd-btn--on' : ''}" type="button" data-bd-open-scratch="${esc(item.id)}" data-bd-open-scratch-sec="audio">${ico('wave')}<span>Audio rounds (${audioTotal})</span></button>` : ''}
+          <button class="bd-btn bd-btn--sm" type="button" data-bd-open-scratch="${esc(item.id)}">Open all (${item.scratch_total || thumbs.length})</button>
+        </div>
+      </div>
+      ${thumbs.length ? `<div class="bd-sc-strip__thumbs">
+        ${thumbs.map(t => `
+          <button class="bd-sc-strip__thumb" type="button" data-bd-open-scratch-round="${esc(t.round_id)}" title="${esc(t.label)}">
+            <img src="${esc(t.url)}" alt="${esc(t.label)}" loading="lazy">
+            <span>${esc(t.label)}</span>
+          </button>
+        `).join('')}
+      </div>` : ''}
+    </section>
   `;
 }
 
@@ -1004,12 +1068,23 @@ function bindEvents() {
       return;
     }
 
+    const scRoundBtn = e.target.closest('[data-bd-open-scratch-round]');
+    if (scRoundBtn) {
+      const targetRoundId = scRoundBtn.dataset.bdOpenScratchRound;
+      closeDrawer();
+      viewMode = 'scratch';
+      scratch.load({ quiet: false, select: targetRoundId }).then(() => scratch.openRound(targetRoundId));
+      render();
+      return;
+    }
+
     const scCardBtn = e.target.closest('[data-bd-open-scratch]');
     if (scCardBtn) {
       const targetItemId = scCardBtn.dataset.bdOpenScratch;
+      const targetSec = scCardBtn.dataset.bdOpenScratchSec || null;
       closeDrawer();
       viewMode = 'scratch';
-      scratch.load({ quiet: false }).then(() => scratch.openForCard(targetItemId));
+      scratch.load({ quiet: false }).then(() => scratch.openForCard(targetItemId, { section: targetSec }));
       render();
       return;
     }
@@ -1206,6 +1281,23 @@ function bindEvents() {
       return;
     }
 
+    const studioFieldEl = e.target.closest('[data-bd-studio-field]');
+    if (studioFieldEl) {
+      const item = findItem(selectedId);
+      if (!item || !item.studio) return;
+      const field = studioFieldEl.dataset.bdStudioField;
+      const val = studioFieldEl.value;
+      try {
+        const res = await api.patch(`${API}/items/${encodeURIComponent(item.id)}`, { [field]: val });
+        mergeUpdatedItem(res.item);
+        await loadBoard({ quiet: true });
+      } catch (err) {
+        toast(err.message || 'Update failed');
+        render();
+      }
+      return;
+    }
+
     const fieldEl = e.target.closest('[data-bd-field]');
     if (fieldEl) {
       const item = findItem(selectedId);
@@ -1316,6 +1408,8 @@ function bindEvents() {
     } else if (scratch.hasLightbox() && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
       scratch.stepLightbox(e.key === 'ArrowRight' ? 1 : -1);
+    } else if (viewMode === 'scratch' && scratch.handleKeydown(e)) {
+      return;
     } else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-bd-card]')) {
       e.preventDefault();
       selectItem(e.target.dataset.bdCard);

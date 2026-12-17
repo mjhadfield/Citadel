@@ -302,9 +302,15 @@ function projects(s, ctx) {
   const selected = visible.find(p => p.slug === sel);
   const log = selected
     ? `<div class="logwrap more" hidden><div class="hud">Log · ${esc(selected.name)} · live</div><pre class="log" data-log>${esc(ui.logText || 'No output yet — start the project to see its log.')}</pre></div>` : '';
+  // Start all / Stop all act on the Autostart projects only (Settings → Projects), so the image server stays out
+  const auto = visible.filter(p => p.autostart);
+  const allBusy = ui.pending['*all'];
+  const allBtns = !auto.length ? '' : allBusy
+    ? `<button class="btn" disabled>${allBusy === 'start' ? 'Starting…' : 'Stopping…'}</button>`
+    : `${auto.some(p => !up(p) && p.state !== 'starting') ? `<button class="btn btn--go" data-all="start">${ico('play')}Start all</button>` : ''}${auto.some(p => p.managed) ? `<button class="btn btn--stop" data-all="stop">${ico('stop')}Stop all</button>` : ''}`;
   return {
     meta: `${visible.filter(up).length} / ${visible.length} running`,
-    body: `<ul class="rows">${rows || '<li class="note">No projects match.</li>'}</ul>${log}`,
+    body: `${allBtns ? `<div class="proj-all">${allBtns}</div>` : ''}<ul class="rows">${rows || '<li class="note">No projects match.</li>'}</ul>${log}`,
   };
 }
 

@@ -11,10 +11,11 @@ Usage:
   board move <id> <stage>                              Move a Citadel card to another stage
   board check <id> <line-index>                        Toggle a Markdown checkbox on a Citadel card
   board comment <id> "Message" [--as claude|gemini|mike] [--needs-mike]
-  board scratch ls [--status review] [--card <id>]     List Scratchpad review rounds
-  board scratch show <round-id> [--json]               Show options, verdicts, and Mike's feedback
-  board scratch new "Title" [--card <id>] [--prompt "..."] [--for claude|gemini] [--as ...]
-  board scratch add-option <round-id> "Label" [--file path] [--note "..."] [--as ...]
+  board scratch ls [--status review] [--section audio|visual] [--kind options|progress|reference] [--card <id>]
+  board scratch show <round-id> [--json]               Show options, metadata, verdicts, and Mike's feedback
+  board scratch new "Title" [--section audio|visual] [--kind options|progress|reference] [--card <id>] [--prompt "..."]
+  board scratch add-option <round-id> "Label" [--file path] [--note "..."] [--meta-json <json-or-file>] [--as ...]
+  board scratch upload-batch <round-id> <manifest.json> [--as claude|gemini|mike] [--ready]
   board scratch ready <round-id>                       Mark options ready for Mike (triggers alert)
   board scratch status <round-id> <status>             Update round status
 """
@@ -103,6 +104,7 @@ def api_upload(
     label: str = "",
     notes: str = "",
     author: str = "mike",
+    meta_json: str = "",
 ) -> Any:
     if not file_path.is_file():
         _die(f"file not found: {file_path}")
@@ -118,6 +120,8 @@ def api_upload(
         "X-Author": urllib.parse.quote(author),
         "Content-Type": "application/octet-stream",
     }
+    if meta_json:
+        headers["X-Meta-Json"] = urllib.parse.quote(meta_json)
     req = urllib.request.Request(url, data=raw_bytes, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
@@ -346,6 +350,32 @@ def cmd_comment(args: argparse.Namespace) -> None:
     print(f"Posted comment {res['comment']['id']} on {res['comment']['item_id']} as {res['comment']['author']}")
 
 
+def _read_meta_json_arg(raw: str | None) -> str:
+    if not raw:
+        return ""
+    s = raw.strip()
+    if not s:
+        return ""
+    if s.startswith("@"):
+        p = Path(s[1:])
+        try:
+            s = p.read_text(encoding="utf-8")
+        except OSError as exc:
+            _die(f"could not read metadata file {p}: {exc}")
+    elif not s.startswith("{") and Path(s).is_file():
+        try:
+            s = Path(s).read_text(encoding="utf-8")
+        except OSError as exc:
+            _die(f"could not read metadata file {s}: {exc}")
+    try:
+        parsed = json.loads(s)
+    except ValueError as exc:
+        _die(f"invalid --meta-json: {exc}")
+    if not isinstance(parsed, dict):
+        _die("--meta-json must be a JSON object")
+    return json.dumps(parsed, separators=(",", ":"), ensure_ascii=False)
+
+
 def cmd_scratch_ls(args: argparse.Namespace) -> None:
     cfg = load_config()
     qs = [f"project={urllib.parse.quote(args.project)}"]
@@ -353,6 +383,10 @@ def cmd_scratch_ls(args: argparse.Namespace) -> None:
         qs.append("archived=true")
     if args.status:
         qs.append(f"status={urllib.parse.quote(args.status)}")
+    if args.section:
+        qs.append(f"section={urllib.parse.quote(args.section)}")
+    if args.kind:
+        qs.append(f"round_kind={urllib.parse.quote(args.kind)}")
     if args.card:
         qs.append(f"item_id={urllib.parse.quote(args.card)}")
     data = api_request(cfg, "GET", f"/api/owner/board/scratch?{'&'.join(qs)}")
@@ -366,7 +400,8 @@ def cmd_scratch_ls(args: argparse.Namespace) -> None:
     for r in rounds:
         card_s = f" [{r['item_task_id'] or r['item_id']}]" if r.get("item_id") else ""
         picks = f" ({r['pick_count']} picked)" if r.get("pick_count") else ""
-        print(f"{r['id']:<12} {r['status']:<10} {r['assignee']:<10} {r['option_count']:>2} opts  {r['title']}{card_s}{picks}")
+        sec = f"{r.get('section', 'visual')}/{r.get('round_kind', 'options')}"
+        print(f"{r['id']:<12} {r['status']:<10} {sec:<16} {r['assignee']:<10} {r['option_count']:>2} opts  {r['title']}{card_s}{picks}")
 
 
 def cmd_scratch_show(args: argparse.Namespace) -> None:
@@ -377,7 +412,11 @@ def cmd_scratch_show(args: argparse.Namespace) -> None:
         print(json.dumps(r, indent=2))
         return
     print(f"# {r['title']}")
-    print(f"ID: {r['id']} | Status: {r['status']} | Assignee: {r['assignee']} | Created by: {r['created_by']}")
+    print(
+        f"ID: {r['id']} | Status: {r['status']} | Section: {r.get('section', 'visual')} | "
+        f"Kind: {r.get('round_kind', 'options')} | Pick mode: {r.get('pick_mode', 'single')} | "
+        f"Assignee: {r['assignee']} | Created by: {r['created_by']}"
+    )
     if r.get("item_id"):
         print(f"Linked card: {r.get('item_title') or r['item_id']} ({r.get('item_task_id') or r['item_id']})")
     if r.get("prompt"):
@@ -388,10 +427,19 @@ def cmd_scratch_show(args: argparse.Namespace) -> None:
     if not opts:
         print("(none yet)")
     for idx, o in enumerate(opts):
-        letter = chr(65 + (idx % 26))
         v = o["verdict"].upper() if o["verdict"] != "none" else "    "
         fname = f" [{o['file_name']}]" if o.get("file_name") else ""
-        print(f"  {letter}. [{v:<6}] {o['label']}{fname} ({o['kind']}, id={o['id']})")
+        print(f"  {idx + 1}. [{v:<6}] {o['label']}{fname} ({o['kind']}, id={o['id']})")
+        meta = o.get("meta") or {}
+        if meta:
+            summary_bits = []
+            for k in ("engine", "preset", "seed", "duration_s", "sample_rate", "channels", "loop", "step_label", "before_after"):
+                if k in meta and meta[k] not in (None, ""):
+                    summary_bits.append(f"{k}={meta[k]}")
+            if summary_bits:
+                print(f"       Meta:     {', '.join(summary_bits)}")
+            if meta.get("prompt"):
+                print(f"       Prompt:   {meta['prompt']}")
         if o.get("notes"):
             print(f"       Notes:    {o['notes']}")
         if o.get("feedback"):
@@ -410,17 +458,21 @@ def cmd_scratch_new(args: argparse.Namespace) -> None:
         "item_id": args.card or "",
         "prompt": prompt,
         "status": args.status,
+        "section": args.section,
+        "round_kind": args.kind,
+        "pick_mode": args.pick_mode,
         "assignee": args.assignee,
         "created_by": args.author,
     }
     res = api_request(cfg, "POST", "/api/owner/board/scratch", payload)
     r = res["round"]
-    print(f"Created scratchpad {r['id']} ({r['status']}): {r['title']}")
+    print(f"Created scratchpad {r['id']} ({r['section']}/{r['round_kind']}, {r['status']}): {r['title']}")
 
 
 def cmd_scratch_add_option(args: argparse.Namespace) -> None:
     cfg = load_config()
     q = urllib.parse.quote(args.round_id)
+    meta_json = _read_meta_json_arg(args.meta_json)
     if args.file:
         res = api_upload(
             cfg,
@@ -429,17 +481,74 @@ def cmd_scratch_add_option(args: argparse.Namespace) -> None:
             label=args.label,
             notes=args.note or "",
             author=args.author,
+            meta_json=meta_json,
         )
     else:
-        res = api_request(
-            cfg,
-            "POST",
-            f"/api/owner/board/scratch/{q}/options",
-            {"label": args.label, "notes": args.note or "", "added_by": args.author},
-        )
+        payload: dict[str, Any] = {"label": args.label, "notes": args.note or "", "added_by": args.author}
+        if meta_json:
+            payload["meta_json"] = meta_json
+        res = api_request(cfg, "POST", f"/api/owner/board/scratch/{q}/options", payload)
     o = res["option"]
     extra = f" ({o['file_name']})" if o.get("file_name") else ""
     print(f"Added option {o['id']} to {o['round_id']}: {o['label']}{extra}")
+
+
+def cmd_scratch_upload_batch(args: argparse.Namespace) -> None:
+    """Upload every audio clip listed in a gen_sfx.py (b-0984abfb) manifest.json into a Scratchpad round."""
+    cfg = load_config()
+    manifest_path = Path(args.manifest).expanduser().resolve()
+    if not manifest_path.is_file():
+        _die(f"manifest not found: {manifest_path}")
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _die(f"could not parse {manifest_path}: {exc}")
+
+    entries = raw["clips"] if isinstance(raw, dict) and isinstance(raw.get("clips"), list) else raw
+    if not isinstance(entries, list) or not entries:
+        _die(f"{manifest_path} has no clip entries")
+
+    q = urllib.parse.quote(args.round_id)
+    uploaded = 0
+    for idx, entry in enumerate(entries, start=1):
+        if not isinstance(entry, dict) or not entry.get("file"):
+            _die(f"manifest entry #{idx} is missing 'file'")
+        file_ref = Path(str(entry["file"]))
+        clip_path = file_ref if file_ref.is_absolute() else (manifest_path.parent / file_ref)
+        if not clip_path.is_file():
+            _die(f"clip file not found: {clip_path}")
+        label = str(entry.get("name") or clip_path.stem)
+        meta = {
+            k: entry[k]
+            for k in ("engine", "prompt", "seed", "preset", "duration_s", "sample_rate", "channels", "loop", "steps")
+            if k in entry and entry[k] is not None
+        }
+        note_bits = []
+        if meta.get("engine"):
+            note_bits.append(str(meta["engine"]))
+        if meta.get("preset"):
+            note_bits.append(str(meta["preset"]))
+        if meta.get("seed") is not None:
+            note_bits.append(f"seed {meta['seed']}")
+        notes = " · ".join(note_bits)
+        res = api_upload(
+            cfg,
+            f"/api/owner/board/scratch/{q}/options/upload",
+            clip_path,
+            label=label,
+            notes=notes,
+            author=args.author,
+            meta_json=json.dumps(meta, separators=(",", ":"), ensure_ascii=False),
+        )
+        o = res["option"]
+        uploaded += 1
+        print(f"  [{uploaded}/{len(entries)}] {o['id']}  {o['label']} ({o['file_name']})")
+
+    if args.ready:
+        api_request(cfg, "PATCH", f"/api/owner/board/scratch/{q}", {"status": "review"})
+        print(f"Uploaded {uploaded} clips to {args.round_id} and marked ready for Mike.")
+    else:
+        print(f"Uploaded {uploaded} clips to {args.round_id}.")
 
 
 def cmd_scratch_ready(args: argparse.Namespace) -> None:
@@ -454,6 +563,24 @@ def cmd_scratch_status(args: argparse.Namespace) -> None:
     q = urllib.parse.quote(args.round_id)
     r = api_request(cfg, "PATCH", f"/api/owner/board/scratch/{q}", {"status": args.status})["round"]
     print(f"Scratchpad {r['id']} -> {r['status']}")
+
+
+def cmd_promote(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    q = urllib.parse.quote(args.id)
+    item = api_request(cfg, "GET", f"/api/owner/board/items/{q}")["item"]
+    task_id = (args.task_id or item.get("suggested_task_id") or "").strip().lower()
+    owner = args.owner or (item.get("assignee") if item.get("assignee") in ("claude", "gemini", "mike") else "claude")
+    raw_files = args.files if args.files is not None else (item.get("files_hint") or "")
+    files = [f.strip() for f in raw_files.replace(",", " ").split() if f.strip()]
+    if not files:
+        die("Promote requires at least one file scope (--files or files_hint on the card).")
+    payload: dict[str, Any] = {"task_id": task_id, "owner": owner, "files": files}
+    if args.title:
+        payload["title"] = args.title
+    res = api_request(cfg, "POST", f"/api/owner/board/items/{q}/promote", payload)
+    prom = res["promoted"]
+    print(f"Promoted {args.id} -> Overland task '{prom['task_id']}' for {prom['owner']} ({', '.join(prom['files'])})")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -530,12 +657,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_cm.add_argument("--clear-needs-mike", action="store_true")
     p_cm.set_defaults(func=cmd_comment)
 
+    p_pr = sub.add_parser("promote", help="Promote a Citadel spec into an Overland tools/studio task")
+    p_pr.add_argument("id")
+    p_pr.add_argument("--task-id", default=None, help="Overland task slug (defaults to card's suggested slug)")
+    p_pr.add_argument("--for", dest="owner", default=None, choices=("claude", "gemini", "mike"))
+    p_pr.add_argument("--files", default=None, help="Comma- or space-separated file/folder scope")
+    p_pr.add_argument("--title", default=None)
+    p_pr.set_defaults(func=cmd_promote)
+
     p_sc = sub.add_parser("scratch", help="Design scratchpad: upload options, inspect picks & feedback")
     sc_sub = p_sc.add_subparsers(dest="scratch_cmd", required=True)
 
     p_scls = sc_sub.add_parser("ls", help="List scratchpad review rounds")
     p_scls.add_argument("--project", default="overland")
     p_scls.add_argument("--status", choices=("request", "review", "revisions", "decided", "archived"))
+    p_scls.add_argument("--section", choices=("audio", "visual", "mixed"))
+    p_scls.add_argument("--kind", choices=("options", "progress", "reference"))
     p_scls.add_argument("--card", default=None, help="Filter by linked card or studio task id")
     p_scls.add_argument("--all", action="store_true", help="Include archived rounds")
     p_scls.add_argument("--json", action="store_true")
@@ -549,6 +686,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_scnew = sc_sub.add_parser("new", help="Create a new scratchpad round")
     p_scnew.add_argument("title")
     p_scnew.add_argument("--project", default="overland")
+    p_scnew.add_argument("--section", default="visual", choices=("audio", "visual", "mixed"))
+    p_scnew.add_argument("--kind", default="options", choices=("options", "progress", "reference"))
+    p_scnew.add_argument("--pick-mode", default="single", choices=("single", "multi", "combine"))
     p_scnew.add_argument("--card", default="", help="Linked card or studio task id")
     p_scnew.add_argument("--prompt", default=None)
     p_scnew.add_argument("--prompt-file", default=None)
@@ -557,13 +697,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_scnew.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini"))
     p_scnew.set_defaults(func=cmd_scratch_new)
 
-    p_scopt = sc_sub.add_parser("add-option", help="Add a text or media file option to a scratchpad round")
+    p_scopt = sc_sub.add_parser("add-option", aliases=["add"], help="Add a text or media file option to a scratchpad round")
     p_scopt.add_argument("round_id")
     p_scopt.add_argument("label")
     p_scopt.add_argument("--file", default=None, help="Local audio, image, video, or attachment file to upload")
     p_scopt.add_argument("--note", default="", help="Short description or CC0 attribution")
+    p_scopt.add_argument("--meta-json", default=None, help="Structured JSON object or path to JSON file")
     p_scopt.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini"))
     p_scopt.set_defaults(func=cmd_scratch_add_option)
+
+    p_scbat = sc_sub.add_parser("upload-batch", help="Upload all WAV clips from a gen_sfx.py manifest.json into a round")
+    p_scbat.add_argument("round_id")
+    p_scbat.add_argument("manifest", help="Path to manifest.json produced by tools/audio/gen_sfx.py")
+    p_scbat.add_argument("--as", dest="author", default="claude", choices=("mike", "claude", "gemini"))
+    p_scbat.add_argument("--ready", action="store_true", help="Mark the round ready for Mike after uploading")
+    p_scbat.set_defaults(func=cmd_scratch_upload_batch)
 
     p_scrdy = sc_sub.add_parser("ready", help="Mark a scratchpad round ready for Mike's review")
     p_scrdy.add_argument("round_id")

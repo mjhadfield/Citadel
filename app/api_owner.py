@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, alerts, appearance, auth, config, db, navigation, notify, procs, profiles, push, schemas, state, wol
+from . import __version__, alerts, appearance, auth, autostart, config, db, navigation, notify, procs, profiles, push, schemas, state, wol
 from .bus import bus
 from .health import Health
 from .widgets import discover
@@ -473,6 +473,18 @@ async def _project_action(request: Request, slug: str, action: Literal["start", 
     return {"ok": True}
 
 
+@router.post("/projects/start-all")
+async def start_all_projects(request: Request):
+    """Start every Autostart project that isn't running (the Services card's Start all)."""
+    return await autostart.run_all("start", request.app.state.health)
+
+
+@router.post("/projects/stop-all")
+async def stop_all_projects(request: Request):
+    """Stop every Autostart project that is running (the Services card's Stop all). Others, like the image server, are left alone."""
+    return await autostart.run_all("stop", request.app.state.health)
+
+
 @router.post("/projects/{slug}/start")
 async def start_project(slug: str, request: Request):
     return await _project_action(request, slug, "start")
@@ -507,7 +519,7 @@ def _project_cfg(r: sqlite3.Row) -> dict[str, Any]:
             "port": r["port"], "cwd": r["cwd"], "command": shlex.join(json.loads(r["start_argv"])), "env": json.loads(r["env"]),
             "lan_visible": bool(r["lan_visible"]), "enabled": bool(r["enabled"]), "pinned": r["pin_order"] is not None, "cwd_exists": os.path.isdir(r["cwd"]),
             "show_projects": bool(r["show_projects"]), "show_launchpad": bool(r["show_launchpad"]), "icon": r["icon"] or "",
-            "for_music": bool(r["for_music"]), "for_sql": bool(r["for_sql"])}
+            "autostart": bool(r["autostart"]), "for_music": bool(r["for_music"]), "for_sql": bool(r["for_sql"])}
 
 
 @router.get("/config")
@@ -783,7 +795,7 @@ async def delete_link(link_id: int, request: Request):
 
 def _project_values(b: schemas.ProjectIn) -> tuple:
     return (b.name, b.description, b.kind, b.url, b.port if b.kind == "web" else None, b.cwd,
-            json.dumps(b.argv()), json.dumps(b.env), int(b.lan_visible), int(b.enabled), int(b.show_projects), int(b.show_launchpad), b.icon)
+            json.dumps(b.argv()), json.dumps(b.env), int(b.lan_visible), int(b.enabled), int(b.show_projects), int(b.show_launchpad), b.icon, int(b.autostart))
 
 
 def _warnings(b: schemas.ProjectIn) -> list[str]:
@@ -809,8 +821,8 @@ async def create_project(body: schemas.ProjectCreate, request: Request):
     try:
         with db.db() as con:
             sort = con.execute("SELECT COALESCE(MAX(sort), 0) m FROM projects").fetchone()["m"] + 10
-            con.execute("INSERT INTO projects (slug, name, description, kind, url, port, cwd, start_argv, env, lan_visible, enabled, show_projects, show_launchpad, icon, sort) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (body.slug, *_project_values(body), sort))
+            con.execute("INSERT INTO projects (slug, name, description, kind, url, port, cwd, start_argv, env, lan_visible, enabled, show_projects, show_launchpad, icon, autostart, sort) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (body.slug, *_project_values(body), sort))
             _apply_pin(con, "projects", "slug", body.slug, body.pinned)
             _apply_page(con, body.slug, "for_music", body.for_music)
             _apply_page(con, body.slug, "for_sql", body.for_sql)
@@ -826,7 +838,7 @@ async def create_project(body: schemas.ProjectCreate, request: Request):
 async def update_project(slug: str, body: schemas.ProjectIn, request: Request):
     before = _project(slug, enabled_only=False)
     with db.db() as con:
-        con.execute("UPDATE projects SET name=?, description=?, kind=?, url=?, port=?, cwd=?, start_argv=?, env=?, lan_visible=?, enabled=?, show_projects=?, show_launchpad=?, icon=? WHERE slug=?",
+        con.execute("UPDATE projects SET name=?, description=?, kind=?, url=?, port=?, cwd=?, start_argv=?, env=?, lan_visible=?, enabled=?, show_projects=?, show_launchpad=?, icon=?, autostart=? WHERE slug=?",
                     (*_project_values(body), slug))
         _apply_pin(con, "projects", "slug", slug, body.pinned)
         _apply_page(con, slug, "for_music", body.for_music)

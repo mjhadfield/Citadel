@@ -1225,6 +1225,22 @@ document.addEventListener('click', async e => {
     }
     return;
   }
+  const allBtn = e.target.closest('[data-all]');
+  if (allBtn) {                                 // Services card: Start all / Stop all (the Autostart projects)
+    const act = allBtn.dataset.all;
+    ui.pending['*all'] = act;
+    renderCard('projects');
+    try {
+      const res = await api.post(`/api/owner/projects/${act}-all`);
+      if (res.errors?.length) toast(`Couldn't ${act} ${res.errors.join('; ')}`);
+    } catch (err) {
+      toast(`Couldn't ${act} all: ${err.message}`);
+    } finally {
+      delete ui.pending['*all'];
+      await load();
+    }
+    return;
+  }
   const btn = e.target.closest('[data-act]');
   if (btn) {
     const { act, slug } = btn.dataset;

@@ -92,6 +92,7 @@ async def projects_state(health: Health, active: set[str] | None = None) -> list
             "since": since.get(procs.unit(r["slug"])) if managed else None,
             "pinned": r["pin_order"] is not None, "pin_order": r["pin_order"],
             "show_projects": bool(r["show_projects"]), "show_launchpad": bool(r["show_launchpad"]),
+            "autostart": bool(r["autostart"]),
             "icon": r["icon"] or DEFAULT_PROJECT_ICON.get(r["kind"], "server"),
             "for_music": bool(r["for_music"]), "for_sql": bool(r["for_sql"]),
         })

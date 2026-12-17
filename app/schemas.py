@@ -102,6 +102,7 @@ class ProjectIn(BaseModel):
     for_sql: bool | None = None     # the SQL DB page embeds this project
     show_projects: bool = True     # the Projects card (start/stop); a standalone app with nothing to "stop" might turn this off
     show_launchpad: bool = False
+    autostart: bool = False   # started once per boot, and one of the Services card's Start all / Stop all (app/autostart.py)
     icon: str = ""       # "" = a sensible default for its kind, chosen client-side; otherwise must be a real icon
 
     @field_validator("url")

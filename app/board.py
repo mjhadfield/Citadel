@@ -343,6 +343,10 @@ def get_board(project_slug: str = "overland", *, include_archived: bool = False,
         item["scratch_open"] = sc["open"] if sc else 0
         item["scratch_review"] = sc["review"] if sc else 0
         item["scratch_total"] = sc["total"] if sc else 0
+        item["scratch_audio_total"] = sc["audio_total"] if sc else 0
+        item["scratch_audio_review"] = sc["audio_review"] if sc else 0
+        item["scratch_visual_total"] = sc["visual_total"] if sc else 0
+        item["scratch_visual_thumbs"] = sc["visual_thumbs"] if sc else []
         if item["stage"] == "review":       # reaching Review is what asks for Mike, whatever the card's own flag says
             item["needs_mike"] = True
             item["review"] = review_summary(item["comments"])
@@ -404,8 +408,9 @@ def attention() -> dict[str, Any]:
 
 def get_item(item_id: str, project_slug: str = "overland") -> dict[str, Any]:
     board = get_board(project_slug, include_archived=True)
+    bare_id = item_id[len("studio:"):] if item_id.startswith("studio:") else item_id
     for item in board["items"]:
-        if item["id"] == item_id or (item["linked_task_id"] and item["linked_task_id"] == item_id):
+        if item["id"] == item_id or (item["linked_task_id"] and item["linked_task_id"] == bare_id):
             return item
     raise BoardError("Card not found.")
 
@@ -562,28 +567,149 @@ def _refuse_task_text(task: dict[str, Any] | None) -> None:
         raise BoardError(f"This card is an Overland task now. Edit {task['task_file']} in Overland instead.")
 
 
-async def move_studio_review(item_id: str, stage: str | None) -> bool:
-    """Move a landed task back to In Progress, or undo that. False when this is some other kind of move."""
-    if stage not in ("in_progress", "review"):
-        return False
+async def apply_studio_patch(item_id: str, fields: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """Handle studio-backed `assignee` and `stage` changes via `tools/studio` before normal DB updates.
+
+    Returns `(remaining_fields, canonical_item_id)` so callers still resolve the right card after unlinking.
+    """
+    if "assignee" not in fields and "stage" not in fields:
+        return fields, item_id
     try:
         item = get_item(item_id)
     except BoardError:
+        return fields, item_id
+    studio = item.get("studio")
+    if not studio:
+        return fields, item["id"]
+
+    remaining = dict(fields)
+    canonical_id = item["id"]
+    tid = studio["task_id"]
+    status = studio["status"]
+    sent_back = bool(studio.get("sent_back"))
+    is_linked = item["source"] == "linked"
+
+    if "assignee" in remaining:
+        new_assignee = str(remaining.pop("assignee"))
+        if new_assignee not in ASSIGNEES:
+            raise BoardError(f"Invalid assignee '{new_assignee}'.")
+        if new_assignee != item["assignee"]:
+            if status not in ("open", "active"):
+                raise BoardError("Only Ready or In progress Overland tasks can be reassigned.")
+            await board_studio.assign_task(tid, new_assignee)
+            if is_linked:
+                with db.db() as con:
+                    con.execute(
+                        "UPDATE board_items SET assignee = ?, updated_at = ? WHERE id = ?",
+                        (new_assignee, _now(), canonical_id),
+                    )
+
+    if "stage" in remaining:
+        new_stage = str(remaining.pop("stage"))
+        if new_stage not in STAGES:
+            raise BoardError(f"Invalid stage '{new_stage}'.")
+        if new_stage != item["stage"]:
+            if status == "landed":
+                if new_stage == "in_progress":
+                    await board_studio.reopen_task(tid)
+                    with db.db() as con:
+                        _set_studio_review(con, tid, done=False)
+                        if is_linked:
+                            con.execute(
+                                "UPDATE board_items SET stage = 'in_progress', needs_mike = 0, completed_at = NULL, updated_at = ? WHERE id = ?",
+                                (_now(), canonical_id),
+                            )
+                elif new_stage in ("review", "done"):
+                    with db.db() as con:
+                        _set_studio_review(con, tid, done=(new_stage == "done"))
+                        if is_linked:
+                            now = _now()
+                            completed_at = now if new_stage == "done" else None
+                            if new_stage == "done" and "needs_mike" not in remaining:
+                                con.execute(
+                                    "UPDATE board_items SET stage = ?, needs_mike = 0, completed_at = ?, updated_at = ? WHERE id = ?",
+                                    (new_stage, completed_at, now, canonical_id),
+                                )
+                            else:
+                                con.execute(
+                                    "UPDATE board_items SET stage = ?, completed_at = ?, updated_at = ? WHERE id = ?",
+                                    (new_stage, completed_at, now, canonical_id),
+                                )
+                else:
+                    raise BoardError("Landed Overland tasks can only be moved to in progress, review or done.")
+            elif status == "dropped":
+                raise BoardError("Dropped Overland tasks cannot be moved here.")
+            elif sent_back and new_stage == "review":
+                await board_studio.reopen_task(tid, undo=True)
+                with db.db() as con:
+                    _set_studio_review(con, tid, done=False)
+                    if is_linked:
+                        con.execute(
+                            "UPDATE board_items SET stage = 'review', needs_mike = 0, completed_at = NULL, updated_at = ? WHERE id = ?",
+                            (_now(), canonical_id),
+                        )
+            elif new_stage in ("idea", "spec"):
+                if not is_linked:
+                    raise BoardError("Only linked Citadel cards can move back to Ideas or Specs.")
+                if sent_back or status not in ("open", "active"):
+                    raise BoardError("Only Ready or In progress Overland tasks can move back to Ideas or Specs.")
+                await board_studio.drop_task(tid)
+                now = _now()
+                kept_body = item["body"] or ""
+                with db.db() as con:
+                    _set_studio_review(con, tid, done=False)
+                    con.execute("UPDATE board_comments SET item_id = ? WHERE item_id = ?", (canonical_id, f"studio:{tid}"))
+                    con.execute(
+                        """UPDATE board_items
+                           SET stage = ?, linked_task_id = '', body = ?, completed_at = NULL, updated_at = ?
+                           WHERE id = ?""",
+                        (new_stage, kept_body, now, canonical_id),
+                    )
+            elif new_stage == "ready":
+                if status not in ("open", "active", "review"):
+                    raise BoardError("This Overland task cannot be moved back to Ready.")
+                await board_studio.set_task_status(tid, "open")
+                if is_linked:
+                    with db.db() as con:
+                        con.execute(
+                            "UPDATE board_items SET stage = 'ready', completed_at = NULL, updated_at = ? WHERE id = ?",
+                            (_now(), canonical_id),
+                        )
+            elif new_stage == "in_progress":
+                if status != "open":
+                    raise BoardError("Only Ready or landed Overland tasks can be moved to In progress.")
+                await board_studio.set_task_status(tid, "in_progress")
+                if is_linked:
+                    with db.db() as con:
+                        con.execute(
+                            "UPDATE board_items SET stage = 'in_progress', completed_at = NULL, updated_at = ? WHERE id = ?",
+                            (_now(), canonical_id),
+                        )
+            elif new_stage == "done":
+                if sent_back:
+                    raise BoardError("Sent-back Overland tasks must return to Review before marking Done.")
+                if status not in ("open", "active", "review"):
+                    raise BoardError("This Overland task cannot be completed from here.")
+                await board_studio.drop_task(tid)
+                if is_linked:
+                    now = _now()
+                    with db.db() as con:
+                        con.execute(
+                            "UPDATE board_items SET stage = 'done', needs_mike = 0, completed_at = ?, updated_at = ? WHERE id = ?",
+                            (now, now, canonical_id),
+                        )
+            else:
+                raise BoardError("Overland studio tasks cannot move directly to Review here.")
+
+    return remaining, canonical_id
+
+
+async def move_studio_review(item_id: str, stage: str | None) -> bool:
+    """Backwards-compatible wrapper for moving a landed task back to In Progress or undoing it."""
+    if stage not in ("in_progress", "review"):
         return False
-    studio = item["studio"] or {}
-    if stage == "in_progress" and studio.get("status") == "landed":
-        await board_studio.reopen_task(studio["task_id"])
-    elif stage == "review" and studio.get("sent_back"):
-        await board_studio.reopen_task(studio["task_id"], undo=True)
-    else:
-        return False
-    with db.db() as con:
-        _set_studio_review(con, studio["task_id"], done=False)
-        con.execute(
-            "UPDATE board_items SET stage = ?, needs_mike = 0, completed_at = NULL, updated_at = ? WHERE id = ?",
-            (stage, _now(), item["id"]),
-        )
-    return True
+    after, _ = await apply_studio_patch(item_id, {"stage": stage})
+    return "stage" not in after
 
 
 def delete_item(item_id: str) -> None:

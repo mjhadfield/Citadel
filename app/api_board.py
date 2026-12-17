@@ -1,7 +1,7 @@
 """Project Board API routes (Unreal / Overland trial, owner-only)."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -17,6 +17,9 @@ Assignee = Literal["unassigned", "mike", "claude", "gemini"]
 Priority = Literal["low", "normal", "high", "urgent"]
 Author = Literal["mike", "claude", "gemini"]
 ScratchStatus = Literal["request", "review", "revisions", "decided", "archived"]
+ScratchSection = Literal["audio", "visual", "mixed"]
+ScratchRoundKind = Literal["options", "progress", "reference"]
+ScratchPickMode = Literal["single", "multi", "combine"]
 ScratchVerdict = Literal["none", "pick", "maybe", "reject"]
 
 
@@ -65,13 +68,20 @@ class PromoteIn(BaseModel):
 
 def _err(exc: Exception, status: int = 400) -> HTTPException:
     msg = str(exc)
-    if "not found" in msg.lower():
+    low = msg.lower()
+    if "not found" in low:
         status = 404
     elif (
-        "already" in msg.lower()
-        or "cannot delete" in msg.lower()
-        or "tools/studio" in msg.lower()
-        or "landed overland tasks" in msg.lower()
+        "already" in low
+        or "cannot delete" in low
+        or "tools/studio" in low
+        or "landed overland tasks" in low
+        or "only ready or in progress" in low
+        or "only linked citadel cards" in low
+        or "cannot move directly" in low
+        or "cannot be moved" in low
+        or "dropped overland tasks" in low
+        or "sent-back overland tasks" in low
     ):
         status = 409
     return HTTPException(status, msg)
@@ -123,9 +133,8 @@ async def create_item(data: ItemCreateIn):
 async def patch_item(item_id: str, data: ItemPatchIn):
     fields = data.model_dump(exclude_unset=True)
     try:
-        if await board.move_studio_review(item_id, fields.get("stage")):
-            del fields["stage"]
-        item = board.update_item(item_id, **fields) if fields else board.get_item(item_id)
+        fields, target_id = await board.apply_studio_patch(item_id, fields)
+        item = board.update_item(target_id, **fields) if fields else board.get_item(target_id)
     except (board.BoardError, board_studio.StudioError) as exc:
         raise _err(exc) from None
     notify.board()
@@ -204,6 +213,9 @@ class ScratchRoundCreateIn(BaseModel):
     prompt: str = Field("", max_length=40_000)
     item_id: str = Field("", max_length=80)
     status: ScratchStatus = "request"
+    section: ScratchSection = "visual"
+    round_kind: ScratchRoundKind = "options"
+    pick_mode: ScratchPickMode = "single"
     assignee: Assignee = "unassigned"
     created_by: Author = "mike"
 
@@ -213,20 +225,33 @@ class ScratchRoundPatchIn(BaseModel):
     prompt: str | None = Field(None, max_length=40_000)
     item_id: str | None = Field(None, max_length=80)
     status: ScratchStatus | None = None
+    section: ScratchSection | None = None
+    round_kind: ScratchRoundKind | None = None
+    pick_mode: ScratchPickMode | None = None
     assignee: Assignee | None = None
     feedback: str | None = Field(None, max_length=20_000)
+
+
+class ScratchMixTrackIn(BaseModel):
+    option_id: str = Field(min_length=1, max_length=40)
+    volume: int = Field(100, ge=0, le=100)
+    offset_ms: int = Field(0, ge=0, le=5000)
 
 
 class ScratchIncorporateIn(BaseModel):
     status: Literal["decided", "revisions"] = "decided"
     feedback: str | None = Field(None, max_length=20_000)
     post_to_card: bool = True
+    pick_mode: ScratchPickMode | None = None
+    mix_plan: list[ScratchMixTrackIn] | None = Field(None, max_length=16)
 
 
 class ScratchOptionCreateIn(BaseModel):
     label: str = Field(min_length=1, max_length=160)
     notes: str = Field("", max_length=20_000)
     added_by: Author = "mike"
+    meta: dict[str, Any] | None = None
+    meta_json: str | None = Field(None, max_length=16_384)
 
 
 class ScratchOptionPatchIn(BaseModel):
@@ -235,6 +260,8 @@ class ScratchOptionPatchIn(BaseModel):
     verdict: ScratchVerdict | None = None
     feedback: str | None = Field(None, max_length=10_000)
     position: int | None = Field(None, ge=0, le=10_000)
+    meta: dict[str, Any] | None = None
+    meta_json: str | None = Field(None, max_length=16_384)
 
 
 def _scratch_file_headers(filename: str, *, inline: bool) -> dict[str, str]:
@@ -257,8 +284,20 @@ async def list_scratch_rounds(
     archived: bool = False,
     item_id: str | None = None,
     status: str | None = None,
+    section: ScratchSection | None = None,
+    round_kind: ScratchRoundKind | None = None,
 ):
-    return board_scratch.list_rounds(project, include_archived=archived, item_id=item_id, status=status)
+    try:
+        return board_scratch.list_rounds(
+            project,
+            include_archived=archived,
+            item_id=item_id,
+            status=status,
+            section=section,
+            round_kind=round_kind,
+        )
+    except board_scratch.ScratchError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
 
 
 @router.get("/scratch/{round_id}")
@@ -278,6 +317,9 @@ async def create_scratch_round(data: ScratchRoundCreateIn):
             prompt=data.prompt,
             item_id=data.item_id,
             status=data.status,
+            section=data.section,
+            round_kind=data.round_kind,
+            pick_mode=data.pick_mode,
             assignee=data.assignee,
             created_by=data.created_by,
         )
@@ -306,6 +348,8 @@ async def incorporate_scratch_round(round_id: str, data: ScratchIncorporateIn):
             status=data.status,
             feedback=data.feedback,
             post_to_card=data.post_to_card,
+            pick_mode=data.pick_mode,
+            mix_plan=[t.model_dump() for t in data.mix_plan] if data.mix_plan is not None else None,
         )
     except board_scratch.ScratchError as exc:
         raise HTTPException(exc.status, str(exc)) from None
@@ -326,7 +370,14 @@ async def delete_scratch_round(round_id: str):
 @router.post("/scratch/{round_id}/options", status_code=201)
 async def add_scratch_text_option(round_id: str, data: ScratchOptionCreateIn):
     try:
-        res = board_scratch.add_text_option(round_id, label=data.label, notes=data.notes, added_by=data.added_by)
+        res = board_scratch.add_text_option(
+            round_id,
+            label=data.label,
+            notes=data.notes,
+            added_by=data.added_by,
+            meta=data.meta,
+            meta_json=data.meta_json,
+        )
     except board_scratch.ScratchError as exc:
         raise HTTPException(exc.status, str(exc)) from None
     notify.board()
@@ -340,6 +391,7 @@ async def upload_scratch_option_file(round_id: str, request: Request):
     label = unquote(request.headers.get("x-label", "")).strip()
     notes = unquote(request.headers.get("x-notes", "")).strip()
     author = unquote(request.headers.get("x-author", "")).strip() or "mike"
+    meta_json = unquote(request.headers.get("x-meta-json", "")).strip() or None
     try:
         res = await board_scratch.save_option_file(
             round_id,
@@ -348,6 +400,7 @@ async def upload_scratch_option_file(round_id: str, request: Request):
             label=label,
             notes=notes,
             added_by=author,
+            meta_json=meta_json,
         )
     except board_scratch.ScratchError as exc:
         raise HTTPException(exc.status, str(exc)) from None

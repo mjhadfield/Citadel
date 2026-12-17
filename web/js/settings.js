@@ -205,6 +205,7 @@ function projectForm(p = null) {
       ${check('pinned', 'Pin to the top', p.pinned, '')}
       ${check('show_projects', 'Show in Services', p.show_projects, '')}
       ${check('show_launchpad', 'Show in Launchpad', p.show_launchpad, '')}
+      ${check('autostart', 'Autostart', p.autostart, 'Starts when this PC starts. Also in Start all / Stop all.')}
       ${check('local_only', 'Only reachable from this PC', !p.lan_visible, '')}
       ${check('enabled', 'Show on the dashboard', p.enabled, 'Also stops it.')}
       ${check('for_music', 'Use for the Companion page', p.for_music, '')}
@@ -217,7 +218,7 @@ function projectsTab() {
   const rows = cfg.projects.map((p, i) => editing?.kind === 'project' && editing.id === p.slug
     ? `<li class="item item--edit">${projectForm(p)}</li>`
     : `<li class="item"><span class="item__icon">${ico(p.kind === 'web' ? 'server' : 'cards')}</span>
-        <div class="item__main"><b>${esc(p.name)}</b>${p.pinned ? '<span class="chip chip--new">Pinned</span>' : ''}<span class="chip">${p.kind === 'web' ? `:${esc(p.port ?? '?')}` : 'Desktop'}</span>${p.show_projects ? '' : '<span class="chip chip--warn">Not in Services</span>'}${p.for_music ? '<span class="chip chip--vinyl">Companion view</span>' : ''}${p.for_sql ? '<span class="chip chip--vinyl">SQL DB view</span>' : ''}${p.lan_visible ? '' : '<span class="chip chip--warn">This PC only</span>'}${p.enabled ? '' : '<span class="chip">Hidden</span>'}${p.cwd_exists ? '' : '<span class="chip chip--warn">Folder missing</span>'}
+        <div class="item__main"><b>${esc(p.name)}</b>${p.pinned ? '<span class="chip chip--new">Pinned</span>' : ''}<span class="chip">${p.kind === 'web' ? `:${esc(p.port ?? '?')}` : 'Desktop'}</span>${p.show_projects ? '' : '<span class="chip chip--warn">Not in Services</span>'}${p.autostart ? '<span class="chip">Autostart</span>' : ''}${p.for_music ? '<span class="chip chip--vinyl">Companion view</span>' : ''}${p.for_sql ? '<span class="chip chip--vinyl">SQL DB view</span>' : ''}${p.lan_visible ? '' : '<span class="chip chip--warn">This PC only</span>'}${p.enabled ? '' : '<span class="chip">Hidden</span>'}${p.cwd_exists ? '' : '<span class="chip chip--warn">Folder missing</span>'}
           <div class="item__sub">${esc(p.command)}</div></div>
         <div class="item__acts">
           ${act('launchpad-project', `${ico('grid')}Launchpad`, `data-id="${esc(p.slug)}" data-to="${!p.show_launchpad}" aria-pressed="${!!p.show_launchpad}" title="${p.show_launchpad ? 'On the Launchpad — click to take it off' : 'Not on the Launchpad — click to add it'}"`, `btn--toggle${p.show_launchpad ? ' is-on' : ''}`)}
@@ -1860,7 +1861,7 @@ panel.addEventListener('submit', e => {
     try { env = parseEnv(val(f, 'env')); } catch (err) { toast(err.message); return; }
     const body = { name: val(f, 'name'), description: val(f, 'description'), kind: val(f, 'kind'), url: val(f, 'url') || null,
       port: val(f, 'port') ? Number(val(f, 'port')) : null, cwd: val(f, 'cwd'), command: val(f, 'command'), env, lan_visible: !on(f, 'local_only'), enabled: on(f, 'enabled'), pinned: on(f, 'pinned'),
-      show_projects: on(f, 'show_projects'), show_launchpad: on(f, 'show_launchpad'), icon: val(f, 'icon'), for_music: on(f, 'for_music'), for_sql: on(f, 'for_sql') };
+      show_projects: on(f, 'show_projects'), show_launchpad: on(f, 'show_launchpad'), autostart: on(f, 'autostart'), icon: val(f, 'icon'), for_music: on(f, 'for_music'), for_sql: on(f, 'for_sql') };
     const slug = f.dataset.slug;
     run(async () => {
       const res = await (slug ? api.put(`/api/owner/projects/${slug}`, body) : api.post('/api/owner/projects', { ...body, slug: val(f, 'slug') }));

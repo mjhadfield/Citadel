@@ -9,7 +9,8 @@ from typing import Any
 
 class Bus:
     def __init__(self) -> None:
-        self._subs: set[asyncio.Queue[tuple[str, Any]]] = set()
+        self._subs: set[asyncio.Queue[tuple[str, Any] | None]] = set()
+        self._closing = False
 
     def publish(self, event: str, data: Any) -> None:
         for q in list(self._subs):
@@ -18,17 +19,40 @@ class Bus:
             except asyncio.QueueFull:  # a stalled client must never block the app; it will resync on reconnect
                 self._subs.discard(q)
 
+    def close(self) -> None:
+        """End every open SSE stream cleanly (called on server shutdown so Uvicorn doesn't force-cancel them)."""
+        self._closing = True
+        for q in list(self._subs):
+            try:
+                q.put_nowait(None)
+            except asyncio.QueueFull:
+                try:
+                    q.get_nowait()
+                    q.put_nowait(None)
+                except asyncio.QueueEmpty:
+                    pass
+
+    def reopen(self) -> None:
+        """Clear shutdown state on app startup (tests run multiple lifespans in one process)."""
+        self._closing = False
+
     async def stream(self, keepalive: float = 20.0) -> AsyncIterator[str]:
-        q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=200)
+        if self._closing:
+            return
+        q: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue(maxsize=200)
         self._subs.add(q)
         try:
             yield "retry: 3000\n\n"
-            while True:
+            while not self._closing:
                 try:
-                    event, data = await asyncio.wait_for(q.get(), timeout=keepalive)
-                    yield f"event: {event}\ndata: {json.dumps(data)}\n\n"
+                    item = await asyncio.wait_for(q.get(), timeout=keepalive)
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
+                    continue
+                if item is None:
+                    return
+                event, data = item
+                yield f"event: {event}\ndata: {json.dumps(data)}\n\n"
         finally:
             self._subs.discard(q)
 

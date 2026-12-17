@@ -6,6 +6,7 @@ linked board card's comment thread so Claude and Gemini pick them up via `board 
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -17,11 +18,15 @@ from typing import Any
 from . import board, config, db
 
 ROUND_STATUSES = ("request", "review", "revisions", "decided", "archived")
+SECTIONS = ("audio", "visual", "mixed")
+ROUND_KINDS = ("options", "progress", "reference")
+PICK_MODES = ("single", "multi", "combine")
 VERDICTS = ("none", "pick", "maybe", "reject")
 ASSIGNEES = board.ASSIGNEES
 AUTHORS = board.AUTHORS
 
 MAX_FILE_BYTES = 50 * 1024 * 1024  # 50 MiB per option (WAV loops, 4K PNGs, short turntables)
+MAX_META_JSON_BYTES = 16 * 1024    # 16 KiB structured metadata per option
 
 # Strict extension -> (kind, safe MIME). SVGs and HTML are intentionally treated as generic downloadable files
 # (never rendered inline) as XSS defence in depth alongside CSP sandbox headers.
@@ -115,8 +120,45 @@ def _resolve_item_ref(raw_item_id: str, project_slug: str = "overland") -> str:
         raise ScratchError(f"Linked card '{ref}' was not found.", 404) from None
 
 
+def _parse_meta(raw: Any) -> dict[str, Any]:
+    if not raw:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(str(raw))
+        return parsed if isinstance(parsed, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _normalize_meta(meta: dict[str, Any] | None = None, meta_json: str | None = None) -> str:
+    if meta is not None:
+        if not isinstance(meta, dict):
+            raise ScratchError("Option metadata must be a JSON object.")
+        obj = meta
+    elif meta_json is not None:
+        text = str(meta_json).strip()
+        if not text:
+            return "{}"
+        try:
+            obj = json.loads(text)
+        except ValueError:
+            raise ScratchError("Option meta_json must be valid JSON.") from None
+        if not isinstance(obj, dict):
+            raise ScratchError("Option meta_json must be a JSON object.")
+    else:
+        return "{}"
+    dumped = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+    if len(dumped.encode("utf-8")) > MAX_META_JSON_BYTES:
+        raise ScratchError("Option metadata exceeds 16 KB limit.")
+    return dumped
+
+
 def _option_row_to_dict(row: Any) -> dict[str, Any]:
     stored = row["stored_name"] or ""
+    keys = row.keys()
+    meta_raw = row["meta_json"] if "meta_json" in keys else "{}"
     return {
         "id": row["id"],
         "round_id": row["round_id"],
@@ -131,6 +173,7 @@ def _option_row_to_dict(row: Any) -> dict[str, Any]:
         "feedback": row["feedback"] or "",
         "added_by": row["added_by"] or "mike",
         "position": int(row["position"] or 0),
+        "meta": _parse_meta(meta_raw),
         "created_at": int(row["created_at"]),
         "updated_at": int(row["updated_at"]),
     }
@@ -143,6 +186,7 @@ def _round_row_to_dict(
 ) -> dict[str, Any]:
     item_id = row["item_id"] or ""
     linked = (item_titles or {}).get(item_id) if item_id else None
+    keys = row.keys()
     pick_count = sum(1 for o in options if o["verdict"] == "pick")
     maybe_count = sum(1 for o in options if o["verdict"] == "maybe")
     reject_count = sum(1 for o in options if o["verdict"] == "reject")
@@ -156,6 +200,9 @@ def _round_row_to_dict(
         "title": row["title"],
         "prompt": row["prompt"] or "",
         "status": row["status"],
+        "section": (row["section"] if "section" in keys and row["section"] else "visual"),
+        "round_kind": (row["round_kind"] if "round_kind" in keys and row["round_kind"] else "options"),
+        "pick_mode": (row["pick_mode"] if "pick_mode" in keys and row["pick_mode"] else "single"),
         "assignee": row["assignee"] or "unassigned",
         "created_by": row["created_by"] or "mike",
         "feedback": row["feedback"] or "",
@@ -204,13 +251,29 @@ def _options_by_round(round_ids: list[str] | None = None) -> dict[str, list[dict
     return out
 
 
+def _matches_section(round_section: str, wanted: str | None) -> bool:
+    if not wanted:
+        return True
+    if wanted == "audio":
+        return round_section in ("audio", "mixed")
+    if wanted == "visual":
+        return round_section in ("visual", "mixed")
+    return round_section == wanted
+
+
 def list_rounds(
     project_slug: str = "overland",
     *,
     include_archived: bool = False,
     item_id: str | None = None,
     status: str | None = None,
+    section: str | None = None,
+    round_kind: str | None = None,
 ) -> dict[str, Any]:
+    if section and section not in SECTIONS:
+        raise ScratchError(f"Invalid section '{section}'.")
+    if round_kind and round_kind not in ROUND_KINDS:
+        raise ScratchError(f"Invalid round_kind '{round_kind}'.")
     with db.db() as con:
         rows = con.execute(
             "SELECT * FROM board_scratch_rounds WHERE project_slug = ? ORDER BY updated_at DESC",
@@ -227,44 +290,104 @@ def list_rounds(
         canonical_filter = linked["id"] if linked else ref
 
     counts = {s: 0 for s in ROUND_STATUSES}
+    section_counts = {
+        "all": {"total": 0, "open": 0, "review": 0},
+        "audio": {"total": 0, "open": 0, "review": 0},
+        "visual": {"total": 0, "open": 0, "review": 0},
+        "mixed": {"total": 0, "open": 0, "review": 0},
+    }
     rounds: list[dict[str, Any]] = []
     for r in rows:
         st = r["status"]
+        sec = r["section"] or "visual"
+        rk = r["round_kind"] or "options"
         if st in counts:
             counts[st] += 1
+        if st != "archived":
+            is_open = st in ("request", "review", "revisions")
+            is_rev = st == "review"
+            for bucket in ("all", *(("audio", "visual", "mixed") if sec == "mixed" else (sec,))):
+                if bucket in section_counts:
+                    section_counts[bucket]["total"] += 1
+                    if is_open:
+                        section_counts[bucket]["open"] += 1
+                    if is_rev:
+                        section_counts[bucket]["review"] += 1
         if not include_archived and st == "archived":
             continue
         if status and st != status:
+            continue
+        if section and not _matches_section(sec, section):
+            continue
+        if round_kind and rk != round_kind:
             continue
         if canonical_filter and (r["item_id"] or "") != canonical_filter:
             continue
         rounds.append(_round_row_to_dict(r, opts_map.get(r["id"], []), lookup))
 
     counts["open"] = counts["request"] + counts["review"] + counts["revisions"]
-    return {"rounds": rounds, "counts": counts}
+    return {"rounds": rounds, "counts": counts, "section_counts": section_counts}
 
 
-def summary_by_item(project_slug: str = "overland") -> tuple[dict[str, dict[str, int]], dict[str, int]]:
-    """Lightweight per-item scratchpad counts + project totals for `board.get_board()`."""
+def summary_by_item(project_slug: str = "overland") -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
+    """Lightweight per-item scratchpad counts, latest visual thumbnails, and project totals for `board.get_board()`."""
     with db.db() as con:
         rows = con.execute(
-            "SELECT item_id, status FROM board_scratch_rounds WHERE project_slug = ? AND status != 'archived'",
+            "SELECT id, item_id, status, section, round_kind FROM board_scratch_rounds WHERE project_slug = ? AND status != 'archived'",
             (project_slug,),
         ).fetchall()
-    by_item: dict[str, dict[str, int]] = {}
+        img_rows = con.execute(
+            """SELECT o.id, o.round_id, o.label, r.item_id, r.round_kind
+               FROM board_scratch_options o
+               JOIN board_scratch_rounds r ON r.id = o.round_id
+               WHERE r.project_slug = ? AND r.status != 'archived' AND r.item_id != ''
+                 AND o.kind = 'image' AND o.stored_name != ''
+               ORDER BY o.created_at DESC, o.rowid DESC""",
+            (project_slug,),
+        ).fetchall()
+    by_item: dict[str, dict[str, Any]] = {}
     counts = {s: 0 for s in ROUND_STATUSES if s != "archived"}
     for r in rows:
         st = r["status"]
+        sec = r["section"] or "visual"
         if st in counts:
             counts[st] += 1
         iid = r["item_id"] or ""
         if iid:
-            entry = by_item.setdefault(iid, {"total": 0, "open": 0, "review": 0})
+            entry = by_item.setdefault(iid, {
+                "total": 0,
+                "open": 0,
+                "review": 0,
+                "audio_total": 0,
+                "audio_review": 0,
+                "visual_total": 0,
+                "visual_thumbs": [],
+            })
             entry["total"] += 1
             if st in ("request", "review", "revisions"):
                 entry["open"] += 1
             if st == "review":
                 entry["review"] += 1
+            if sec in ("audio", "mixed"):
+                entry["audio_total"] += 1
+                if st == "review":
+                    entry["audio_review"] += 1
+            if sec in ("visual", "mixed"):
+                entry["visual_total"] += 1
+    for ir in img_rows:
+        iid = ir["item_id"] or ""
+        if not iid or iid not in by_item:
+            continue
+        thumbs = by_item[iid]["visual_thumbs"]
+        if len(thumbs) >= 3:
+            continue
+        thumbs.append({
+            "option_id": ir["id"],
+            "round_id": ir["round_id"],
+            "label": ir["label"],
+            "url": f"/api/owner/board/scratch/files/{ir['id']}",
+            "round_kind": ir["round_kind"] or "options",
+        })
     counts["open"] = counts["request"] + counts["review"] + counts["revisions"]
     return by_item, counts
 
@@ -314,6 +437,9 @@ def create_round(
     item_id: str = "",
     prompt: str = "",
     status: str = "request",
+    section: str = "visual",
+    round_kind: str = "options",
+    pick_mode: str = "single",
     assignee: str = "unassigned",
     created_by: str = "mike",
 ) -> dict[str, Any]:
@@ -322,6 +448,12 @@ def create_round(
         raise ScratchError("Title cannot be empty.")
     if status not in ROUND_STATUSES:
         raise ScratchError(f"Invalid status '{status}'.")
+    if section not in SECTIONS:
+        raise ScratchError(f"Invalid section '{section}'.")
+    if round_kind not in ROUND_KINDS:
+        raise ScratchError(f"Invalid round_kind '{round_kind}'.")
+    if pick_mode not in PICK_MODES:
+        raise ScratchError(f"Invalid pick_mode '{pick_mode}'.")
     if assignee not in ASSIGNEES:
         raise ScratchError(f"Invalid assignee '{assignee}'.")
     if created_by not in AUTHORS:
@@ -341,9 +473,11 @@ def create_round(
     with db.db() as con:
         con.execute(
             """INSERT INTO board_scratch_rounds
-               (id, project_slug, item_id, title, prompt, status, assignee, created_by, feedback, decided_at, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)""",
-            (rid, project_slug, canonical_item, clean_title, (prompt or "").strip(), status, assignee, created_by, decided_at, now, now),
+               (id, project_slug, item_id, title, prompt, status, section, round_kind, pick_mode,
+                assignee, created_by, feedback, decided_at, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)""",
+            (rid, project_slug, canonical_item, clean_title, (prompt or "").strip(), status,
+             section, round_kind, pick_mode, assignee, created_by, decided_at, now, now),
         )
     return get_round(rid)
 
@@ -374,6 +508,21 @@ def update_round(round_id: str, **fields: Any) -> dict[str, Any]:
                 updates["decided_at"] = _now()
             elif row["decided_at"] is not None:
                 updates["decided_at"] = None
+        if "section" in fields and fields["section"] is not None:
+            sec = str(fields["section"])
+            if sec not in SECTIONS:
+                raise ScratchError(f"Invalid section '{sec}'.")
+            updates["section"] = sec
+        if "round_kind" in fields and fields["round_kind"] is not None:
+            rk = str(fields["round_kind"])
+            if rk not in ROUND_KINDS:
+                raise ScratchError(f"Invalid round_kind '{rk}'.")
+            updates["round_kind"] = rk
+        if "pick_mode" in fields and fields["pick_mode"] is not None:
+            pm = str(fields["pick_mode"])
+            if pm not in PICK_MODES:
+                raise ScratchError(f"Invalid pick_mode '{pm}'.")
+            updates["pick_mode"] = pm
         if "assignee" in fields and fields["assignee"] is not None:
             a = str(fields["assignee"])
             if a not in ASSIGNEES:
@@ -390,12 +539,17 @@ def update_round(round_id: str, **fields: Any) -> dict[str, Any]:
     return get_round(round_id)
 
 
-def _format_decision_comment(rnd: dict[str, Any], status: str) -> str:
+def _format_decision_comment(
+    rnd: dict[str, Any],
+    status: str,
+    mix_plan: list[dict[str, Any]] | None = None,
+) -> str:
     verb = "Decided" if status == "decided" else "More options requested"
     lines = [f"Scratchpad ({rnd['id']}) — {rnd['title']}: {verb}."]
     picks = [o for o in rnd["options"] if o["verdict"] == "pick"]
     maybes = [o for o in rnd["options"] if o["verdict"] == "maybe"]
     rejects = [o for o in rnd["options"] if o["verdict"] == "reject"]
+    mode = rnd.get("pick_mode") or "single"
 
     def _fmt(opt: dict[str, Any]) -> str:
         name = opt["label"]
@@ -405,10 +559,42 @@ def _format_decision_comment(rnd: dict[str, Any], status: str) -> str:
             name += f" — {opt['feedback']}"
         return name
 
-    if picks:
-        lines.append("Picked:")
+    if status == "decided" and mode == "combine":
+        opt_by_id = {o["id"]: o for o in rnd["options"]}
+        layers: list[tuple[dict[str, Any], int, int]] = []
+        if mix_plan:
+            for item in mix_plan:
+                oid = str(item.get("option_id") or "")
+                opt = opt_by_id.get(oid)
+                if not opt:
+                    continue
+                vol = max(0, min(100, int(item.get("volume", 100))))
+                off = max(0, min(5000, int(item.get("offset_ms", 0))))
+                layers.append((opt, vol, off))
+        if not layers and picks:
+            layers = [(o, 100, 0) for o in picks]
+        if layers:
+            parts = []
+            for o, vol, off in layers:
+                tag = f"{vol}%, +{off} ms" if off > 0 else f"{vol}%"
+                parts.append(f"{o['label']} ({tag})")
+            lines.append(f"Combine / layer selected: {' + '.join(parts)}")
+            for o, vol, off in layers:
+                tag = f"{vol}%, +{off} ms" if off > 0 else f"{vol}%"
+                lines.append(f"- {_fmt(o)} [mix: {tag}]")
+    elif status == "decided" and mode == "multi" and picks:
+        names = ", ".join(o["label"] for o in picks)
+        lines.append(f"Picked pool ({len(picks)} variant{'s' if len(picks) != 1 else ''}): {names}")
         for o in picks:
             lines.append(f"- {_fmt(o)}")
+    elif picks:
+        if len(picks) == 1 and mode == "single":
+            lines.append(f"Picked: {_fmt(picks[0])}")
+        else:
+            lines.append("Picked:")
+            for o in picks:
+                lines.append(f"- {_fmt(o)}")
+
     if maybes:
         lines.append("Maybe:")
         for o in maybes:
@@ -428,6 +614,8 @@ def incorporate_round(
     status: str = "decided",
     feedback: str | None = None,
     post_to_card: bool = True,
+    pick_mode: str | None = None,
+    mix_plan: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Finalise or request revisions on a scratchpad round and optionally post the summary to its linked card."""
     if status not in ("decided", "revisions"):
@@ -435,10 +623,12 @@ def incorporate_round(
     patch: dict[str, Any] = {"status": status}
     if feedback is not None:
         patch["feedback"] = feedback
+    if pick_mode is not None:
+        patch["pick_mode"] = pick_mode
     rnd = update_round(round_id, **patch)
     comment = None
     if post_to_card and rnd["item_id"]:
-        body = _format_decision_comment(rnd, status)
+        body = _format_decision_comment(rnd, status, mix_plan=mix_plan)
         try:
             res = board.add_comment(rnd["item_id"], body, author="mike")
             comment = res["comment"]
@@ -471,12 +661,15 @@ def add_text_option(
     label: str,
     notes: str = "",
     added_by: str = "mike",
+    meta: dict[str, Any] | None = None,
+    meta_json: str | None = None,
 ) -> dict[str, Any]:
     clean_label = (label or "").strip()
     if not clean_label:
         raise ScratchError("Option label cannot be empty.")
     if added_by not in AUTHORS:
         added_by = "mike"
+    meta_str = _normalize_meta(meta, meta_json)
     now = _now()
     oid = f"o-{secrets.token_hex(4)}"
     with db.db() as con:
@@ -490,9 +683,9 @@ def add_text_option(
         con.execute(
             """INSERT INTO board_scratch_options
                (id, round_id, label, notes, kind, file_name, stored_name, mime_type, size_bytes,
-                verdict, feedback, added_by, position, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'text', '', '', '', 0, 'none', '', ?, ?, ?, ?)""",
-            (oid, round_id, clean_label, (notes or "").strip(), added_by, pos, now, now),
+                verdict, feedback, added_by, position, meta_json, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'text', '', '', '', 0, 'none', '', ?, ?, ?, ?, ?)""",
+            (oid, round_id, clean_label, (notes or "").strip(), added_by, pos, meta_str, now, now),
         )
         con.execute("UPDATE board_scratch_rounds SET updated_at = ? WHERE id = ?", (now, round_id))
         opt_row = con.execute("SELECT * FROM board_scratch_options WHERE id = ?", (oid,)).fetchone()
@@ -507,6 +700,8 @@ async def save_option_file(
     label: str = "",
     notes: str = "",
     added_by: str = "mike",
+    meta: dict[str, Any] | None = None,
+    meta_json: str | None = None,
 ) -> dict[str, Any]:
     """Stream an uploaded media file safely into DATA_DIR/board_scratch and register an option."""
     with db.db() as con:
@@ -518,6 +713,7 @@ async def save_option_file(
     clean_label = (label or "").strip() or Path(clean_name).stem.replace("_", " ").replace("-", " ").strip() or clean_name
     if added_by not in AUTHORS:
         added_by = "mike"
+    meta_str = _normalize_meta(meta, meta_json)
 
     oid = f"o-{secrets.token_hex(4)}"
     stored_name = f"{oid}{ext}"
@@ -557,9 +753,9 @@ async def save_option_file(
             con.execute(
                 """INSERT INTO board_scratch_options
                    (id, round_id, label, notes, kind, file_name, stored_name, mime_type, size_bytes,
-                    verdict, feedback, added_by, position, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', '', ?, ?, ?, ?)""",
-                (oid, round_id, clean_label[:160], (notes or "").strip(), kind, clean_name, stored_name, mime, total, added_by, pos, now, now),
+                    verdict, feedback, added_by, position, meta_json, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', '', ?, ?, ?, ?, ?)""",
+                (oid, round_id, clean_label[:160], (notes or "").strip(), kind, clean_name, stored_name, mime, total, added_by, pos, meta_str, now, now),
             )
             con.execute("UPDATE board_scratch_rounds SET updated_at = ? WHERE id = ?", (now, round_id))
             opt_row = con.execute("SELECT * FROM board_scratch_options WHERE id = ?", (oid,)).fetchone()
@@ -592,6 +788,8 @@ def update_option(option_id: str, **fields: Any) -> dict[str, Any]:
             updates["feedback"] = str(fields["feedback"])
         if "position" in fields and fields["position"] is not None:
             updates["position"] = int(fields["position"])
+        if ("meta" in fields and fields["meta"] is not None) or ("meta_json" in fields and fields["meta_json"] is not None):
+            updates["meta_json"] = _normalize_meta(fields.get("meta"), fields.get("meta_json"))
 
         if updates:
             now = _now()

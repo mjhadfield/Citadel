@@ -361,6 +361,42 @@ async def reopen_task(task_id: str, *, undo: bool = False) -> None:
     await _run_studio("reopen", task_id, *(["--undo"] if undo else []))
 
 
+async def assign_task(task_id: str, owner: str) -> None:
+    """Re-assign an open or active Overland task to another owner via `tools/studio assign`."""
+    if not TASK_ID_RE.fullmatch(task_id):
+        raise StudioError("Invalid Overland task ID.")
+    studio_owner = "any" if owner == "unassigned" else owner
+    if studio_owner not in ("claude", "gemini", "mike", "any"):
+        raise StudioError("Owner must be claude, gemini, mike, or unassigned.")
+    try:
+        await _run_studio("assign", task_id, studio_owner)
+    except StudioError as exc:
+        if "invalid choice: 'assign'" in str(exc):
+            raise StudioError("Overland tools/studio needs the 'assign' command before tasks can be reassigned.") from None
+        raise
+
+
+async def set_task_status(task_id: str, status: str) -> None:
+    """Manually change an Overland task's status (`open` or `in_progress`) via `tools/studio status`."""
+    if not TASK_ID_RE.fullmatch(task_id):
+        raise StudioError("Invalid Overland task ID.")
+    if status not in ("open", "in_progress"):
+        raise StudioError("Status must be open or in_progress.")
+    try:
+        await _run_studio("status", task_id, status)
+    except StudioError as exc:
+        if "invalid choice: 'status'" in str(exc):
+            raise StudioError("Overland tools/studio needs the 'status' command for this stage change.") from None
+        raise
+
+
+async def drop_task(task_id: str) -> None:
+    """Abandon an unfinished Overland task and release its locks via `tools/studio drop`."""
+    if not TASK_ID_RE.fullmatch(task_id):
+        raise StudioError("Invalid Overland task ID.")
+    await _run_studio("drop", task_id)
+
+
 async def _run_studio(*args: str) -> str:
     """Run Overland's own tools/studio from main/ (so it acts as Mike) and return what it printed."""
     tool = studio_bin()

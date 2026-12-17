@@ -15,6 +15,20 @@ from app.widgets import vinyl
 from tests.test_content import REAL_CLIENT, REAL_SLEEP, checked_at, handler_factory, make_music_db, patch_http  # noqa: F401
 
 REAL_COOL_OFF = dict(vinyl.COOL_OFF)      # taken before the autouse fixture empties it
+REAL_ATOM_BROWSER = vinyl._AtomBrowser    # real Playwright wrapper, saved before the autouse stub replaces it
+
+
+class _FakeAtomBrowser:
+    """Routes Shopify Atom requests through the patched httpx client so tests never launch Chromium."""
+
+    def __init__(self, client=None):
+        self._client = client
+
+    async def get(self, url, *, timeout=30.0):
+        return await self._client.get(url, headers={"Accept": "application/atom+xml, application/xml, */*"})
+
+    async def close(self):
+        pass
 
 TODAY = date(2026, 9, 22)
 NOW = datetime(2026, 9, 22, 12, tzinfo=config.TZ)
@@ -30,6 +44,7 @@ def _clean(client, monkeypatch):
             con.execute("DELETE FROM widget_settings WHERE widget IN ('vinyl', ?, ?)", (vinyl.REST_KEY, vinyl.ROBOTS_KEY))
     monkeypatch.setattr(vinyl, "asyncio", SimpleNamespace(sleep=lambda s: REAL_SLEEP(0)))     # the politeness pauses are real seconds; tests that check them patch their own
     monkeypatch.setattr(vinyl, "COOL_OFF", {})                                                   # the real cooling-off dates would silence the Juno tests
+    monkeypatch.setattr(vinyl, "_AtomBrowser", _FakeAtomBrowser)
     wipe()
     yield
     wipe()
@@ -318,7 +333,8 @@ def test_sync_finds_preorders_baselines_then_flags_new_and_drops_vanished(monkey
     patch_http(monkeypatch, vinyl, shop_routes(live))
     s = with_shops(SHOP)
     out = run(vinyl.widget.fetch(s))
-    assert out == {"stores": 1, "errors": [], "found": 1, "crawled": {}, "partial": [], "resting": []}
+    assert {k: v for k, v in out.items() if k != "crawled"} == {"stores": 1, "errors": [], "found": 1, "partial": [], "resting": []}
+    assert set(out["crawled"]) == {"earache"} and out["crawled"]["earache"]["sig"] == "pre-orders"
     got = content.list_items("vinyl")
     assert [i["title"] for i in got["items"]] == ["Magma"] and got["new"] == 0                     # first sight of a shop: silent baseline
 
@@ -935,7 +951,7 @@ def test_a_store_that_refuses_rests_for_longer_each_time_even_through_recheck_an
         run(vinyl.widget.fetch(s))                                                       # the only store refused: a real error
     assert "server=cloudflare retry-after=60 cf-ray=abc123-MAN body='local_rate_limited'" in caplog.text
     rest = db.get_settings(vinyl.REST_KEY)["earache"]
-    assert rest["n"] == 1 and rest["until"] == clock["now"] + day - 7200 and rest["via"] == "atom"
+    assert rest["n"] == 1 and rest["until"] == clock["now"] + day - 7200 and rest["via"] == vinyl.SHOPIFY_REST_VIA
     asked = len(seen)
     clock["now"] += 3600                                                                 # a Recheck (or the scheduler's failure retry) an hour later…
     out = run(vinyl.widget.fetch({**s, "_forced": True}))
@@ -944,7 +960,7 @@ def test_a_store_that_refuses_rests_for_longer_each_time_even_through_recheck_an
     clock["now"] += day                                                                  # next day: asked again, refused again → 2 days
     with pytest.raises(RuntimeError):
         run(vinyl.widget.fetch(s))
-    assert db.get_settings(vinyl.REST_KEY)["earache"] == {"n": 2, "until": int(clock["now"] + 2 * day - 7200), "blocked": False, "via": "atom"}
+    assert db.get_settings(vinyl.REST_KEY)["earache"] == {"n": 2, "until": int(clock["now"] + 2 * day - 7200), "blocked": False, "via": vinyl.SHOPIFY_REST_VIA}
     for _ in range(4):                                                                   # keeps refusing: capped at a week
         clock["now"] += vinyl.REST_DAYS_MAX * day
         with pytest.raises(RuntimeError):
@@ -968,8 +984,8 @@ def test_stale_products_json_rest_entries_are_cleared_for_atom_reader(monkeypatc
     assert db.get_settings(vinyl.REST_KEY) == {}
 
 
-def test_wix_runs_at_most_once_per_day_and_schedule_is_12h(monkeypatch):
-    assert (vinyl.widget.interval, vinyl.widget.daily_at, vinyl.widget.min_interval) == (12 * 3600, None, 6 * 3600)
+def test_wix_runs_at_most_once_per_day_and_schedule_is_overnight(monkeypatch):
+    assert (vinyl.widget.interval, vinyl.widget.daily_at, vinyl.widget.min_interval) == (24 * 3600, "04:30", 6 * 3600)
     content.add_artist("Gojira")
     seen = []
     wix_shop = {"id": "nesi-media", "name": "Nesi Media", "url": "https://www.nesi.example", "kind": "wix", "collection": "", "enabled": True}
@@ -1263,3 +1279,106 @@ def test_new_store_kinds_validate_in_settings_and_check_endpoint(owner_client, m
                 {"name": "PH", "url": "https://evil.example", "kind": "plastichead"}):
         with pytest.raises(ValueError):
             vinyl.widget.merge_settings({}, {"shops": [bad]})
+
+
+def test_shopify_runs_at_most_once_per_day_and_sends_atom_accept_header(monkeypatch):
+    content.add_artist("Gojira")
+    seen_accept = []
+    def atom(req):
+        seen_accept.append(req.headers.get("accept"))
+        return httpx.Response(200, text=atom_feed([prod('Gojira "Magma" Vinyl - PRE-ORDER')]))
+    patch_http(monkeypatch, vinyl, {"https://earache.example/robots.txt": httpx.Response(200, text=""), "https://earache.example/collections/": atom})
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(vinyl, "time", SimpleNamespace(time=lambda: clock["now"]))
+    monkeypatch.setattr(vinyl.db, "cache_get", lambda widget: {"data": None})
+    paced(monkeypatch)
+
+    out = run(vinyl.widget.fetch(with_shops(SHOP)))
+    assert out["stores"] == 1 and out["found"] == 1
+    assert seen_accept == ["application/atom+xml, application/xml, */*"]
+    assert out["crawled"]["earache"] == {"at": 1_800_000_000, "sig": "pre-orders"}
+
+    # 12 h later: skipped without hitting the store again
+    monkeypatch.setattr(vinyl.db, "cache_get", lambda widget: {"data": out})
+    clock["now"] += 12 * 3600
+    out2 = run(vinyl.widget.fetch(with_shops(SHOP)))
+    assert out2["stores"] == 1 and len(seen_accept) == 1
+
+    # >24 h later: fetched again
+    clock["now"] += 13 * 3600
+    out3 = run(vinyl.widget.fetch(with_shops(SHOP)))
+    assert out3["stores"] == 1 and len(seen_accept) == 2
+
+
+def test_atom_browser_uses_fresh_context_per_store_and_stops_on_challenge(monkeypatch):
+    events = []
+    fake_resp_state = {"status": 200, "headers": {"content-type": "application/atom+xml"}, "body": atom_feed([prod('Gojira "Magma" Vinyl - PRE-ORDER')])}
+
+    class FakeResp:
+        def __init__(self, st):
+            self.status = st["status"]
+            self.headers = dict(st["headers"])
+            self._body = st["body"]
+
+        async def text(self):
+            return self._body
+
+    class FakePage:
+        async def goto(self, url, wait_until="domcontentloaded", timeout=30000):
+            events.append(("goto", url))
+            return FakeResp(fake_resp_state)
+
+    class FakeCtx:
+        async def new_page(self):
+            return FakePage()
+
+        async def close(self):
+            events.append(("ctx_close",))
+
+    class FakeBrowser:
+        async def new_context(self):
+            events.append(("new_context",))
+            return FakeCtx()
+
+        async def close(self):
+            events.append(("browser_close",))
+
+    class FakePW:
+        def __init__(self):
+            self.chromium = SimpleNamespace(launch=self._launch)
+
+        async def _launch(self, headless=True):
+            events.append(("launch", headless))
+            return FakeBrowser()
+
+        async def stop(self):
+            events.append(("pw_stop",))
+
+    class FakePWStarter:
+        async def start(self):
+            return FakePW()
+
+    import sys
+    fake_mod = SimpleNamespace(async_playwright=lambda: FakePWStarter())
+    monkeypatch.setitem(sys.modules, "playwright.async_api", fake_mod)
+    monkeypatch.setattr(vinyl, "_AtomBrowser", REAL_ATOM_BROWSER)
+    patch_http(monkeypatch, vinyl, {"https://earache.example/robots.txt": httpx.Response(200, text="")})
+
+    async def go():
+        b = REAL_ATOM_BROWSER()
+        try:
+            async with httpx.AsyncClient() as client:
+                prods, _, _ = await vinyl.fetch_shopify_atom(client, SHOP, browser=b)
+                assert len(prods) == 1
+                fake_resp_state["status"] = 403
+                fake_resp_state["headers"] = {"cf-mitigated": "challenge", "server": "cloudflare"}
+                with pytest.raises(vinyl.Blocked):
+                    await vinyl.fetch_shopify_atom(client, SHOP, browser=b)
+        finally:
+            await b.close()
+
+    run(go())
+    assert events.count(("launch", True)) == 1
+    assert events.count(("new_context",)) == 2
+    assert events.count(("ctx_close",)) == 2
+    assert ("browser_close",) in events and ("pw_stop",) in events

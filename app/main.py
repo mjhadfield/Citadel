@@ -10,8 +10,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
 
-from . import api_board, api_content, api_maintenance, api_music, api_news, api_owner, api_padd, api_screens, auth, board_studio as _board_studio, config, content, coverart, db, google_calendar, logbook, machines, maintenance, monitor, musicbrainz, netlog, notify, padd as _padd, procs, seed, state
+from . import api_board, api_content, api_maintenance, api_music, api_news, api_owner, api_padd, api_screens, auth, autostart as _autostart, board_studio as _board_studio, config, content, coverart, db, google_calendar, logbook, machines, maintenance, monitor, musicbrainz, netlog, notify, padd as _padd, procs, seed, state
 from .health import Health
 from .music import store as music_store
 from .music.rotator import Rotator
@@ -88,6 +89,7 @@ async def _watch_units(app: FastAPI) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    bus.reopen()
     for name in db.migrate():
         log.info("applied migration %s", name)
     logbook.install()                                # from here on, warnings and errors land in the event log (Settings → Maintenance)
@@ -132,6 +134,7 @@ async def lifespan(app: FastAPI):
     app.state.volume = _volume.Volume(goxlr=app.state.goxlr)    # the header's GoXLR volume buttons; mutes them once per boot
     app.state.push = _push.PushService(health, mon, machine_watch)
     app.state.board_watcher = _board_studio.BoardWatcher()
+    app.state.autostart = _autostart.Autostart(health)    # starts the Autostart projects once per boot (app/autostart.py)
     music_store.learn_secrets()
     google_calendar.learn_secrets()
     await health.start()
@@ -143,6 +146,7 @@ async def lifespan(app: FastAPI):
     await app.state.volume.start()
     await app.state.push.start()
     await app.state.board_watcher.start()
+    await app.state.autostart.start()
     watcher = asyncio.create_task(_watch_units(app), name="unit-watcher")
 
     if auth.needs_bootstrap():
@@ -153,8 +157,10 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        bus.close()
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
+        await app.state.autostart.stop()
         await app.state.board_watcher.stop()
         await app.state.push.stop()
         await app.state.volume.stop()
@@ -209,13 +215,29 @@ async def shortcut_icon(name: str, request: Request):
                         headers={"Cache-Control": "private, max-age=86400", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
 
 
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    resp = await call_next(request)
-    resp.headers.setdefault("Content-Security-Policy", CSP)
-    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-    resp.headers.setdefault("Referrer-Policy", "same-origin")
-    return resp
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware (not BaseHTTPMiddleware) so SSE streams pass through without an extra task."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("Content-Security-Policy", CSP)
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("Referrer-Policy", "same-origin")
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 # ---- pages -------------------------------------------------------------------------------------

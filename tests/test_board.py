@@ -116,6 +116,14 @@ def _make_fake_overland(tmp_path: Path) -> Path:
         "r = sub.add_parser('reopen')\n"
         "r.add_argument('id')\n"
         "r.add_argument('--undo', action='store_true')\n"
+        "asg = sub.add_parser('assign')\n"
+        "asg.add_argument('id')\n"
+        "asg.add_argument('owner')\n"
+        "st = sub.add_parser('status')\n"
+        "st.add_argument('id')\n"
+        "st.add_argument('target')\n"
+        "dr = sub.add_parser('drop')\n"
+        "dr.add_argument('id')\n"
         "a = p.parse_args()\n"
         "state = Path(__file__).resolve().parents[2] / 'state'\n"
         "con = sqlite3.connect(state / 'studio.sqlite')\n"
@@ -124,6 +132,26 @@ def _make_fake_overland(tmp_path: Path) -> Path:
         "    con.execute('INSERT OR REPLACE INTO sent_back VALUES(?,?)', (a.id, time.time()))\n"
         "    con.execute('UPDATE task SET status=?, updated=? WHERE id=?',\n"
         "                ('landed' if a.undo else 'open', time.time(), a.id))\n"
+        "    con.commit()\n"
+        "    raise SystemExit(0)\n"
+        "if a.cmd == 'assign':\n"
+        "    con.execute('UPDATE task SET status=?, agent=NULL, owner=?, updated=? WHERE id=?',\n"
+        "                ('open', a.owner, time.time(), a.id))\n"
+        "    con.commit()\n"
+        "    raise SystemExit(0)\n"
+        "if a.cmd == 'status':\n"
+        "    con.execute('CREATE TABLE IF NOT EXISTS sent_back(task TEXT PRIMARY KEY, at REAL)')\n"
+        "    if a.target == 'open':\n"
+        "        con.execute('DELETE FROM sent_back WHERE task=?', (a.id,))\n"
+        "        con.execute('UPDATE task SET status=?, agent=NULL, updated=? WHERE id=?', ('open', time.time(), a.id))\n"
+        "    else:\n"
+        "        con.execute('INSERT OR REPLACE INTO sent_back VALUES(?,?)', (a.id, time.time()))\n"
+        "        con.execute('UPDATE task SET status=?, agent=NULL, updated=? WHERE id=?', ('open', time.time(), a.id))\n"
+        "    con.commit()\n"
+        "    raise SystemExit(0)\n"
+        "if a.cmd == 'drop':\n"
+        "    con.execute('UPDATE task SET status=?, updated=? WHERE id=?', ('dropped', time.time(), a.id))\n"
+        "    con.execute('DELETE FROM lock WHERE task=?', (a.id,))\n"
         "    con.commit()\n"
         "    raise SystemExit(0)\n"
         "if con.execute('SELECT 1 FROM task WHERE id=?', (a.id,)).fetchone():\n"
@@ -231,8 +259,9 @@ def test_overland_studio_readonly_bridge_and_reviews(owner_client, tmp_path, mon
     assert cm.status_code == 201
     assert cm.json()["item"]["comment_count"] == 1
 
-    # Direct edit/delete of studio tasks is blocked cleanly
-    assert owner_client.patch("/api/owner/board/items/studio:gatwick-rebuild", json={"stage": "done"}).status_code == 409
+    # Direct title edit / moving studio-only task to planning / deleting studio tasks are blocked cleanly
+    assert owner_client.patch("/api/owner/board/items/studio:gatwick-rebuild", json={"title": "Renamed"}).status_code == 409
+    assert owner_client.patch("/api/owner/board/items/studio:gatwick-rebuild", json={"stage": "spec"}).status_code == 409
     assert owner_client.delete("/api/owner/board/items/studio:gatwick-rebuild").status_code == 409
 
     # Review file read works and blocks path traversal / invalid names
@@ -354,7 +383,8 @@ def test_landed_studio_tasks_wait_in_review_until_marked_done(owner_client, tmp_
         "owner": "gemini",
         "files": ["Content/Audio"],
     })
-    assert owner_client.patch(f"/api/owner/board/items/{created['id']}", json={"stage": "done"}).status_code == 409
+    # Moving an open studio task straight to Review is refused; once landed, Review <-> Done works cleanly.
+    assert owner_client.patch(f"/api/owner/board/items/{created['id']}", json={"stage": "review"}).status_code == 409
 
     # Simulate `tools/studio land police-siren` in Overland's studio.sqlite.
     con = sqlite3.connect(fake_root / "state" / "studio.sqlite")
@@ -620,3 +650,76 @@ def test_scratchpad_round_media_verdicts_attention_and_incorporate(owner_client)
     assert owner_client.delete(f"/api/owner/board/scratch/{rid}").status_code == 200
     assert owner_client.get(f"/api/owner/board/scratch/{rid}").status_code == 404
     assert not any(f.exists() for f in stored_files)
+
+
+def test_reassign_and_manual_stage_on_ready_and_in_progress_studio_tasks(owner_client, tmp_path, monkeypatch):
+    fake_root = _make_fake_overland(tmp_path)
+    monkeypatch.setattr(config, "OVERLAND_DIR", fake_root)
+
+    # 1) Active studio-only task (`gatwick-rebuild`, claude) can be reassigned to gemini and moved back to Ready.
+    reassigned = owner_client.patch(
+        "/api/owner/board/items/studio:gatwick-rebuild",
+        json={"assignee": "gemini"},
+    )
+    assert reassigned.status_code == 200, reassigned.text
+    assert reassigned.json()["item"]["assignee"] == "gemini"
+    assert reassigned.json()["item"]["stage"] == "ready"
+
+    # Reassigning to unassigned maps cleanly to studio's `any`.
+    unassigned = owner_client.patch(
+        "/api/owner/board/items/studio:gatwick-rebuild",
+        json={"assignee": "unassigned"},
+    )
+    assert unassigned.status_code == 200, unassigned.text
+    assert unassigned.json()["item"]["assignee"] == "unassigned"
+
+    # Ready -> In progress -> Ready via `tools/studio status`.
+    to_prog = owner_client.patch("/api/owner/board/items/studio:gatwick-rebuild", json={"stage": "in_progress"})
+    assert to_prog.status_code == 200, to_prog.text
+    assert to_prog.json()["item"]["stage"] == "in_progress"
+
+    back_ready = owner_client.patch("/api/owner/board/items/studio:gatwick-rebuild", json={"stage": "ready"})
+    assert back_ready.status_code == 200, back_ready.text
+    assert back_ready.json()["item"]["stage"] == "ready"
+
+    # Landed tasks cannot be reassigned.
+    assert owner_client.patch("/api/owner/board/items/studio:first-car", json={"assignee": "gemini"}).status_code == 409
+
+    # 2) Linked card promoted to Ready can be reassigned, then demoted back to Spec preserving task body & notes.
+    card = owner_client.post("/api/owner/board/items", json={
+        "title": "Airfield props",
+        "stage": "spec",
+        "assignee": "gemini",
+        "files_hint": "Content/Gatwick",
+        "body": "## Goal\nInitial spec.\n",
+    }).json()["item"]
+    prom = owner_client.post(f"/api/owner/board/items/{card['id']}/promote", json={
+        "task_id": "airfield-props",
+        "owner": "gemini",
+        "files": ["Content/Gatwick"],
+    })
+    assert prom.status_code == 200, prom.text
+
+    # Simulate an edit to state/tasks/airfield-props.md and a note on studio:airfield-props before demoting.
+    (fake_root / "state" / "tasks" / "airfield-props.md").write_text("# Airfield props\n\nUpdated details.\n", encoding="utf-8")
+    cm_res = owner_client.post("/api/owner/board/items/studio:airfield-props/comments", json={"body": "Hold for piers", "author": "mike"})
+    assert cm_res.status_code == 201, cm_res.text
+
+    reass_linked = owner_client.patch(f"/api/owner/board/items/{card['id']}", json={"assignee": "claude"})
+    assert reass_linked.status_code == 200, reass_linked.text
+    assert reass_linked.json()["item"]["assignee"] == "claude"
+
+    # Demote via bare task slug back to Spec -> returns the unlinked Citadel card with preserved body & comment!
+    demoted = owner_client.patch("/api/owner/board/items/airfield-props", json={"stage": "spec"})
+    assert demoted.status_code == 200, demoted.text
+    item = demoted.json()["item"]
+    assert item["id"] == card["id"]
+    assert item["source"] == "board"
+    assert item["stage"] == "spec"
+    assert item["linked_task_id"] == ""
+    assert "Updated details." in item["body"]
+    assert any(c["body"] == "Hold for piers" for c in item["comments"])
+    # Dropped studio duplicate is hidden from default board view.
+    board_ids = [i["id"] for i in owner_client.get("/api/owner/board?project=overland").json()["items"]]
+    assert card["id"] in board_ids
+    assert "studio:airfield-props" not in board_ids
