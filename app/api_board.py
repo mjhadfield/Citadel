@@ -15,9 +15,9 @@ from . import auth, board, board_agents, board_scratch, board_studio, notify
 router = APIRouter(prefix="/api/owner/board", dependencies=[Depends(auth.require_owner)])
 
 Stage = Literal["idea", "spec", "ready", "in_progress", "review", "done"]
-Assignee = Literal["unassigned", "mike", "claude", "gemini"]
+Assignee = Literal["unassigned", "mike", "claude", "gemini", "codex"]
 Priority = Literal["low", "normal", "high", "urgent"]
-Author = Literal["mike", "claude", "gemini"]
+Author = Literal["mike", "claude", "gemini", "codex"]
 ScratchStatus = Literal["request", "review", "revisions", "decided", "archived"]
 ScratchSection = Literal["audio", "visual", "mixed"]
 ScratchRoundKind = Literal["options", "progress", "reference"]
@@ -63,7 +63,7 @@ class CommentIn(BaseModel):
 
 class PromoteIn(BaseModel):
     task_id: str = Field(min_length=2, max_length=41)
-    owner: Literal["claude", "gemini", "mike"] = "claude"
+    owner: Literal["claude", "gemini", "codex", "mike", "unassigned"] = "claude"
     files: list[str] = Field(min_length=1, max_length=40)
     title: str | None = Field(None, min_length=1, max_length=160)
 
@@ -473,3 +473,15 @@ async def get_agent_image(event_id: int):
     except (LookupError, ValueError):
         raise HTTPException(404, "That image was not found.") from None
     return FileResponse(path, media_type=mime, headers=_scratch_file_headers(path.name, inline=True))
+
+
+# ---- Agent usage windows (app/board_usage.py): Claude, Gemini (agy), Codex ----
+
+@router.get("/usage")
+async def get_agent_usage(request: Request):
+    return await request.app.state.board_usage.snapshot(refresh=False)
+
+
+@router.post("/usage/refresh")
+async def refresh_agent_usage(request: Request):
+    return await request.app.state.board_usage.snapshot(refresh=True)

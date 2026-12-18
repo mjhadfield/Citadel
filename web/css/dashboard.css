@@ -1197,6 +1197,7 @@ html[data-gaming="1"] #vol-bar,
 html[data-gaming="1"] #look-group,
 html[data-gaming="1"] #style-bar,
 html[data-gaming="1"] #mu-bar,
+html[data-gaming="1"] #bd-usage-bar,
 html[data-gaming="1"] #top-ctx,
 html[data-gaming="1"] .top__settings {
   display: none !important;

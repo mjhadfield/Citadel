@@ -623,6 +623,7 @@ function renderNewRoundForm() {
             <option value="unassigned">Either agent</option>
             <option value="claude">Claude</option>
             <option value="gemini">Gemini</option>
+            <option value="codex">Codex</option>
             <option value="mike">Mike</option>
           </select>
         </label>
@@ -658,7 +659,7 @@ function renderRoundRow(r) {
       <div class="bd-sc-row__title">${esc(r.title)}</div>
       <div class="bd-sc-row__meta">
         <span>${r.option_count} option${r.option_count === 1 ? '' : 's'}</span>
-        ${r.assignee && r.assignee !== 'unassigned' ? `<b class="bd-agent bd-agent--${esc(r.assignee)}">${esc(r.assignee)}</b>` : ''}
+        ${r.assignee && r.assignee !== 'unassigned' ? `<b class="bd-agent bd-agent--${esc(r.assignee)}">${esc(r.assignee === 'codex' ? 'Codex' : r.assignee)}</b>` : ''}
         ${r.item_title ? `<span class="bd-sc-row__link">${ico('link')}${esc(r.item_title)}</span>` : ''}
       </div>
     </article>
@@ -784,6 +785,7 @@ function renderRoundDetail(r) {
           <option value="unassigned"${r.assignee === 'unassigned' ? ' selected' : ''}>Unassigned</option>
           <option value="claude"${r.assignee === 'claude' ? ' selected' : ''}>Claude</option>
           <option value="gemini"${r.assignee === 'gemini' ? ' selected' : ''}>Gemini</option>
+          <option value="codex"${r.assignee === 'codex' ? ' selected' : ''}>Codex</option>
           <option value="mike"${r.assignee === 'mike' ? ' selected' : ''}>Mike</option>
         </select>
         <button class="bd-btn bd-btn--sm${addOptOpen ? ' bd-btn--on' : ''}" type="button" data-bd-sc-addopt-toggle>

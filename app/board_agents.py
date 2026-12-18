@@ -200,8 +200,19 @@ def transcript_dirs() -> list[Path]:
 
 
 def transcript_files(known_gemini: dict[str, tuple[str, str | None, str]] | None = None) -> list[_Source]:
-    """Every Claude and Overland Gemini session and subagent transcript, newest first."""
+    """Overland transcripts and explicitly published Codex reports, newest first."""
     found: list[tuple[float, _Source]] = []
+    reports = config.OVERLAND_DIR / "codex-reports"
+    if not reports.is_symlink():
+        for path in reports.glob("*/events.jsonl"):
+            folder = path.parent
+            if not re.fullmatch(r"[a-z0-9-]{1,80}", folder.name):
+                continue
+            try:
+                if not folder.is_symlink() and not path.is_symlink() and path.is_file():
+                    found.append((path.stat().st_mtime, _Source(path, "codex-" + folder.name, None, "codex")))
+            except OSError:
+                continue
     for d in transcript_dirs():
         for f in d.glob("*.jsonl"):
             try:
@@ -488,6 +499,29 @@ def _text_of(content: Any) -> str:
     if isinstance(content, list):
         return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
     return ""
+
+
+def _codex_line(con, s: _Session, d: dict[str, Any], folder: Path) -> None:
+    """Only explicit project updates. Never read Codex chat history."""
+    ts = _ts(d.get("timestamp"))
+    body = d.get("note")
+    if not ts or not isinstance(body, str) or not body.strip():
+        return
+    text = _clip(body.strip(), MAX_TEXT)
+    if not s.fields["title"]:
+        s.fields["title"] = text.splitlines()[0][:200]
+        s.fields["cwd"] = str(config.OVERLAND_DIR)
+    s.fields["started_at"] = s.fields["started_at"] or ts
+    s.fields["updated_at"] = max(s.fields["updated_at"], ts)
+    s.fields["last_text"] = text[:400]
+    s.cards_from(text)
+    _add(con, s, ts, "say", body=text)
+    name = d.get("image")
+    if isinstance(name, str) and IMAGE_NAME_RE.fullmatch(name):
+        mime = next(k for k, ext in EXT.items() if name.endswith("." + ext))
+        image = _save_image_file(str(folder / name), mime, folder)
+        if image:
+            _add(con, s, ts, "image", title=text[:200], image=image)
 
 
 def _line(con, s: _Session, d: dict[str, Any]) -> None:
@@ -846,7 +880,9 @@ def _ingest(budget_s: float) -> dict[str, Any]:
                 except ValueError:
                     continue
                 if isinstance(d, dict):
-                    if agent == "gemini":
+                    if agent == "codex":
+                        _codex_line(con, s, d, path.parent)
+                    elif agent == "gemini":
                         _gemini_line(con, s, d, session_root, ov_bases)
                     else:
                         _line(con, s, d)

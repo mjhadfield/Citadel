@@ -5,6 +5,7 @@
 import * as api from './api.js';
 import * as scratch from './board-scratch.js';
 import * as agents from './board-agents.js';
+import * as usage from './board-usage.js';
 import { $, esc, ico, safeUrl, ago, toast } from './util.js';
 
 const API = '/api/owner/board';
@@ -21,7 +22,7 @@ const STAGES = [
 ];
 const STAGE_LABELS = Object.fromEntries(STAGES.map(s => [s.id, s.label]));
 const AREAS = ['World', 'Gameplay', 'Vehicles', 'Characters', 'Zombies', 'Interface', 'Audio', 'Core', 'Project'];
-const AGENTS = [['claude', 'Claude'], ['gemini', 'Gemini'], ['mike', 'Mike'], ['unassigned', 'Nobody yet']];
+const AGENTS = [['claude', 'Claude'], ['gemini', 'Gemini'], ['codex', 'Codex'], ['mike', 'Mike'], ['unassigned', 'Nobody yet']];
 const AGENT_LABELS = Object.fromEntries(AGENTS);
 const SPEC_TEMPLATE = `## Goal
 What this feature achieves and why.
@@ -229,6 +230,7 @@ export function onView(v) {
     if (viewMode === 'agents') agents.load();
   }
   if (!active && was) agents.onHidden();
+  usage.onView(active);
 }
 
 function isEditingInView() {
@@ -393,7 +395,7 @@ function machineHtml() {
   return `
     ${ask ? `<span class="bd-stat"><span class="bd-dot bd-dot--warn"></span>${esc(ask.caller)} asked ${esc(ask.target)}: <strong>${esc(ask.task)}</strong></span>` : ''}
     <span class="bd-stat"><span class="bd-dot bd-dot--${st.lease ? 'warn' : 'ok'}"></span>${st.lease
-      ? `<strong>${esc(st.lease.agent)}</strong> has the PC: ${esc(st.lease.what)}, ${esc(ago(st.lease.at))}` : `PC free${locks.length ? '' : ', nothing locked'}`}</span>
+      ? `<strong>${esc(st.lease.agent === 'codex' ? 'Codex' : st.lease.agent)}</strong> has the PC: ${esc(st.lease.what)}, ${esc(ago(st.lease.at))}` : `PC free${locks.length ? '' : ', nothing locked'}`}</span>
     ${locks.length ? `<button class="bd-btn bd-btn--sm${locksOpen ? ' bd-btn--on' : ''}" type="button" data-bd-locks aria-expanded="${locksOpen}">${ico('lock')}<span>${locks.length} locked</span></button>` : ''}`;
 }
 
@@ -433,7 +435,7 @@ function renderFilters() {
     <span class="bd-chips__set">${AREAS.filter(a => areaFilter.has(a) || open.some(i => i.area === a)).map(a =>
       chip(`data-bd-area="${a}"`, a, count(byArea, i => i.area === a), areaFilter.has(a))).join('')}</span>
     <span class="bd-chips__set">${AGENTS.filter(([id]) => agentFilter.has(id) || open.some(i => agentOf(i) === id)).map(([id, label]) =>
-      chip(`data-bd-agent="${id}"`, label, count(byAgent, i => agentOf(i) === id), agentFilter.has(id), id === 'claude' || id === 'gemini' ? ` bd-ag-chip--${id}` : '')).join('')}</span>
+      chip(`data-bd-agent="${id}"`, label, count(byAgent, i => agentOf(i) === id), agentFilter.has(id), id === 'claude' || id === 'gemini' || id === 'codex' ? ` bd-ag-chip--${id}` : '')).join('')}</span>
     ${chip('data-bd-needs-mike', 'Needs Mike', count(openItems('mike'), needsMike), needsMikeOnly, ' bd-btn--warn')}
     ${isFiltered() ? '<button class="bd-link" type="button" data-bd-clear>Clear filters</button>' : ''}`;
 }
@@ -620,7 +622,7 @@ function renderDetailInner(item) {
       ).join('');
       const reviewsHtml = (st.reviews || []).map(r => `
         <button class="bd-btn bd-btn--sm" type="button" data-bd-review="${esc(r.file)}">
-          ${ico('note')}<span>${esc(r.agent)}: ${esc(r.verdict || 'review')}${r.answered ? ' (answered)' : ''}</span>
+          ${ico('note')}<span>${esc(r.agent === 'codex' ? 'Codex' : r.agent)}: ${esc(r.verdict || 'review')}${r.answered ? ' (answered)' : ''}</span>
         </button>
       `).join('');
       const statusLabel = st.status === 'landed'
@@ -646,7 +648,7 @@ function renderDetailInner(item) {
       `;
     }
     if (editable) {
-      const defaultOwner = item.assignee === 'gemini' ? 'gemini' : item.assignee === 'mike' ? 'mike' : 'claude';
+      const defaultOwner = ['gemini', 'codex', 'mike'].includes(item.assignee) ? item.assignee : 'claude';
       const defaultFiles = item.files_hint || 'Source/Overland';
       return `
         <div class="bd-studio-box">
@@ -667,6 +669,7 @@ function renderDetailInner(item) {
                 <select class="bd-select" name="owner">
                   <option value="claude"${defaultOwner === 'claude' ? ' selected' : ''}>Claude</option>
                   <option value="gemini"${defaultOwner === 'gemini' ? ' selected' : ''}>Gemini</option>
+                  <option value="codex"${defaultOwner === 'codex' ? ' selected' : ''}>Codex</option>
                   <option value="mike"${defaultOwner === 'mike' ? ' selected' : ''}>Mike</option>
                 </select>
               </label>
@@ -701,6 +704,7 @@ function renderDetailInner(item) {
         <option value="unassigned"${item.assignee === 'unassigned' ? ' selected' : ''}>Unassigned</option>
         <option value="claude"${item.assignee === 'claude' ? ' selected' : ''}>Claude</option>
         <option value="gemini"${item.assignee === 'gemini' ? ' selected' : ''}>Gemini</option>
+        <option value="codex"${item.assignee === 'codex' ? ' selected' : ''}>Codex</option>
         <option value="mike"${item.assignee === 'mike' ? ' selected' : ''}>Mike</option>
       </select></label>`
     : `<div class="bd-prop"><span>Assignee</span><strong>${esc(AGENT_LABELS[agentOf(item)] || item.assignee)}</strong></div>`;
@@ -718,6 +722,7 @@ function renderDetailInner(item) {
           <option value="unassigned"${item.assignee === 'unassigned' ? ' selected' : ''}>Unassigned</option>
           <option value="claude"${item.assignee === 'claude' ? ' selected' : ''}>Claude</option>
           <option value="gemini"${item.assignee === 'gemini' ? ' selected' : ''}>Gemini</option>
+          <option value="codex"${item.assignee === 'codex' ? ' selected' : ''}>Codex</option>
           <option value="mike"${item.assignee === 'mike' ? ' selected' : ''}>Mike</option>
         </select>
       </label>
@@ -774,7 +779,7 @@ function renderDetailInner(item) {
       ${notes.map(c => `
         <div class="bd-comment">
           <div class="bd-comment__top">
-            <span>${esc(c.author)} · ${esc(ago(c.created_at))}</span>
+            <span>${esc(c.author === 'codex' ? 'Codex' : c.author)} · ${esc(ago(c.created_at))}</span>
             <button class="bd-btn bd-btn--sm bd-btn--bad" type="button" data-bd-del-comment="${esc(c.id)}" title="Delete note">×</button>
           </div>
           <div class="bd-comment__body">${esc(c.body)}</div>

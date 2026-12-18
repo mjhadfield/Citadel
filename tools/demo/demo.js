@@ -551,6 +551,17 @@
     if (sub === '/scratch' && method === 'GET') {
       return Promise.resolve(reply(200, { rounds: [], counts: { request: 0, review: 0, revisions: 0, decided: 0, archived: 0, open: 0 } }));
     }
+    if ((sub === '/usage' && method === 'GET') || (sub === '/usage/refresh' && method === 'POST')) {
+      var nowU = Math.floor(Date.now() / 1000);
+      return Promise.resolve(reply(200, {
+        checked_at: nowU,
+        agents: [
+          { id: 'claude', label: 'Claude', status: 'ok', note: '', updated_at: nowU - 180, five_hour: { used_pct: 34, resets_at: nowU + 9600, reset: false }, weekly: { used_pct: 22, resets_at: nowU + 360000, reset: false } },
+          { id: 'gemini', label: 'Gemini', status: 'ok', note: '', updated_at: nowU - 60, five_hour: { used_pct: 12, resets_at: nowU + 14400, reset: false }, weekly: { used_pct: 48, resets_at: nowU + 172800, reset: false } },
+          { id: 'codex', label: 'Codex', status: 'ok', note: '', updated_at: nowU - 420, five_hour: { used_pct: 59, resets_at: nowU + 7200, reset: false }, weekly: { used_pct: 9, resets_at: nowU + 518400, reset: false } }
+        ]
+      }));
+    }
     if (sub === '/attention' && method === 'GET') {
       var waiting = st.items.filter(function (i) { return i.needs_mike && i.stage !== 'done'; });
       return Promise.resolve(reply(200, { count: waiting.length, items: waiting.map(function (i) {

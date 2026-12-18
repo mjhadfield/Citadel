@@ -37,6 +37,10 @@ OVERLAND_DIR = Path(_env("HUB_OVERLAND_DIR", str(PROJECTS_DIR / "Overland")))
 # Claude Code and Antigravity (Gemini) session transcripts, read (never written) by the Unreal page's Agents tab (app/board_agents.py).
 CLAUDE_PROJECTS_DIR = Path(_env("HUB_CLAUDE_PROJECTS_DIR", str(Path.home() / ".claude" / "projects")))
 GEMINI_BRAIN_DIR = Path(_env("HUB_GEMINI_BRAIN_DIR", str(Path.home() / ".gemini" / "antigravity" / "brain")))
+# Agent usage windows for the Unreal header strip (app/board_usage.py): local Codex session logs, Claude statusLine cache, and agy CLI.
+CODEX_SESSIONS_DIR = Path(_env("HUB_CODEX_SESSIONS_DIR", str(Path.home() / ".codex" / "sessions")))
+CLAUDE_USAGE_FILE = Path(_env("HUB_CLAUDE_USAGE_FILE", str(Path.home() / ".cache" / "citadel" / "claude-usage.json")))
+AGY_BIN = _env("HUB_AGY_BIN", str(Path.home() / ".local" / "bin" / "agy"))
 # Test/dev switch: widgets are registered but never fetch (no network, no external services).
 NO_FETCH = _env("HUB_NO_FETCH") == "1"
 DISK_SERVER_URL = _env("HUB_DISK_SERVER_URL", "http://127.0.0.1:8765/disks.json")

@@ -272,7 +272,8 @@ def test_overland_studio_readonly_bridge_and_reviews(owner_client, tmp_path, mon
     assert owner_client.get("/api/owner/board/reviews/..%2F..%2Fetc%2Fpasswd").status_code in (400, 404)
 
 
-def test_explicit_promote_to_overland_creates_single_linked_card(owner_client, tmp_path, monkeypatch):
+@pytest.mark.parametrize("agent", ["gemini", "codex", "unassigned"])
+def test_explicit_promote_to_overland_creates_single_linked_card(owner_client, tmp_path, monkeypatch, agent):
     fake_root = _make_fake_overland(tmp_path)
     monkeypatch.setattr(config, "OVERLAND_DIR", fake_root)
 
@@ -280,7 +281,7 @@ def test_explicit_promote_to_overland_creates_single_linked_card(owner_client, t
     created = owner_client.post("/api/owner/board/items", json={
         "title": "Dynamic weather system",
         "stage": "spec",
-        "assignee": "gemini",
+        "assignee": agent,
         "files_hint": "Content/Weather, Source/Overland/Weather",
         "body": "## Goal\nRain and fog transitions.\n\n## Done when\n- [ ] Fog density curve",
     }).json()["item"]
@@ -288,7 +289,7 @@ def test_explicit_promote_to_overland_creates_single_linked_card(owner_client, t
     # Reject path traversal in files
     bad = owner_client.post(f"/api/owner/board/items/{created['id']}/promote", json={
         "task_id": "dynamic-weather",
-        "owner": "gemini",
+        "owner": agent,
         "files": ["../outside"],
     })
     assert bad.status_code == 400
@@ -296,7 +297,7 @@ def test_explicit_promote_to_overland_creates_single_linked_card(owner_client, t
     # Promote cleanly via fake tools/studio
     prom = owner_client.post(f"/api/owner/board/items/{created['id']}/promote", json={
         "task_id": "dynamic-weather",
-        "owner": "gemini",
+        "owner": agent,
         "files": ["Content/Weather", "Source/Overland/Weather"],
     })
     assert prom.status_code == 200, prom.text
@@ -326,7 +327,7 @@ def test_explicit_promote_to_overland_creates_single_linked_card(owner_client, t
     # Double promotion refused
     again = owner_client.post(f"/api/owner/board/items/{created['id']}/promote", json={
         "task_id": "dynamic-weather-2",
-        "owner": "gemini",
+        "owner": agent,
         "files": ["Content/Weather"],
     })
     assert again.status_code == 409

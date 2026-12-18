@@ -333,10 +333,11 @@ async def promote_to_studio(
     clean_title = title.strip()
     if not clean_title:
         raise StudioError("Task title cannot be empty.")
-    if owner not in ("claude", "gemini", "mike"):
-        raise StudioError("Owner must be claude, gemini, or mike.")
+    if owner not in ("claude", "gemini", "codex", "mike", "unassigned"):
+        raise StudioError("Owner must be claude, gemini, codex, mike, or unassigned.")
     clean_files = _clean_files(files)
-    stdout = await _run_studio("new", tid, clean_title, "--owner", owner, "--files", *clean_files)
+    studio_owner = "any" if owner == "unassigned" else owner
+    stdout = await _run_studio("new", tid, clean_title, "--owner", studio_owner, "--files", *clean_files)
 
     # Populate state/tasks/<id>.md with the fleshed-out spec when provided, keeping studio's standard header.
     spec_text = (body or "").strip()
@@ -366,8 +367,8 @@ async def assign_task(task_id: str, owner: str) -> None:
     if not TASK_ID_RE.fullmatch(task_id):
         raise StudioError("Invalid Overland task ID.")
     studio_owner = "any" if owner == "unassigned" else owner
-    if studio_owner not in ("claude", "gemini", "mike", "any"):
-        raise StudioError("Owner must be claude, gemini, mike, or unassigned.")
+    if studio_owner not in ("claude", "gemini", "codex", "mike", "any"):
+        raise StudioError("Owner must be claude, gemini, codex, mike, or unassigned.")
     try:
         await _run_studio("assign", task_id, studio_owner)
     except StudioError as exc:

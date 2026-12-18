@@ -16,9 +16,9 @@ from typing import Any
 from . import board_studio, db
 
 STAGES = ("idea", "spec", "ready", "in_progress", "review", "done")
-ASSIGNEES = ("unassigned", "mike", "claude", "gemini")
+ASSIGNEES = ("unassigned", "mike", "claude", "gemini", "codex")
 PRIORITIES = ("low", "normal", "high", "urgent")
-AUTHORS = ("mike", "claude", "gemini")
+AUTHORS = ("mike", "claude", "gemini", "codex")
 
 TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
 CHECK_LINE_RE = re.compile(r"^(\s*[-*]\s+)\[([ xX])\](\s+.*)$")

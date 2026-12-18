@@ -268,3 +268,29 @@ def test_gemini_ingest_steps_plans_images_filtering_and_subagents(owner_client, 
         ("say", "", False),
         ("tool", "Fail check", True),
     ]
+
+
+def test_codex_published_updates(transcripts, owner_client):
+    from app import config
+
+    folder = config.OVERLAND_DIR / "codex-reports" / "night"
+    folder.mkdir(parents=True)
+    image = "a" * 40 + ".png"
+    (folder / image).write_bytes(PNG_BYTES)
+    outside = "b" * 40 + ".png"
+    (folder / outside).symlink_to(transcripts / "private.png")
+    (transcripts / "private.png").write_bytes(PNG_BYTES)
+    log = folder / "events.jsonl"
+    from datetime import datetime, timezone
+    ts = datetime.now(timezone.utc).isoformat()
+    _write(log, _line(timestamp=ts, note="Lighting b-50316fa2", image=image))
+    api = "/api/owner/board/agents"
+    sessions = api + "/sessions"
+    session, = owner_client.get(sessions).json()["sessions"]
+    assert session["agent"] == "codex" and session["card_ids"] == ["b-50316fa2"]
+    assert session["n_images"] == 1 and session["thumbs"]
+    _write(log, _line(timestamp=ts, note="Follow-up", image=outside), _line(timestamp=ts, thinking="ignore"))
+    owner_client.get(sessions)
+    events = owner_client.get(sessions + "/codex-night/events").json()["events"]
+    assert [e["kind"] for e in events] == ["say", "image", "say"]
+    assert owner_client.get(f"{api}/images/{events[1]['id']}").content == PNG_BYTES

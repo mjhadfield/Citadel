@@ -270,7 +270,8 @@
     align-items: center;
     gap: 12px;
   }
-  html[data-family="lcars"][data-theme="lcars25"][data-page="listen"] .top__ctx {
+  html[data-family="lcars"][data-theme="lcars25"][data-page="listen"] .top__ctx,
+  html[data-family="lcars"][data-theme="lcars25"][data-page="unreal"] .top__ctx {
     flex: none;
   }
   html[data-family="lcars"][data-theme="lcars25"] .top__page {
@@ -335,6 +336,7 @@
   html[data-family="lcars"][data-theme="lcars25"][data-page="holodeck"] .top__ctx,
   html[data-family="lcars"][data-theme="lcars25"][data-page="settings"] .top__ctx { --lc-c: var(--lc-5); }
   html[data-family="lcars"][data-theme="lcars25"][data-page="listen"] .top__ctx,
+  html[data-family="lcars"][data-theme="lcars25"][data-page="unreal"] .top__ctx,
   html[data-family="lcars"][data-theme="lcars25"][data-page="routines"] .top__ctx,
   html[data-family="lcars"][data-theme="lcars25"][data-page="stats"] .top__ctx,
   html[data-family="lcars"][data-theme="lcars25"][data-page="sensors"] .top__ctx { --lc-c: var(--lc-1); }
@@ -409,6 +411,45 @@
   html[data-family="lcars"][data-theme="lcars25"] .mu-bar .side__sp .sp-logo {
     height: 16px;
     min-width: 0;
+  }
+
+  /* Agent usage strip in the row on #unreal */
+  html[data-family="lcars"][data-theme="lcars25"] .bd-usage-bar:not(:empty) {
+    order: 1;
+    height: 32px;
+    gap: 8px;
+    padding: 0;
+  }
+  html[data-family="lcars"][data-theme="lcars25"] .bdu-grid {
+    gap: 8px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"] .bdu-cell {
+    height: 30px;
+    border-radius: 15px 5px 5px 15px;
+    padding-right: 8px;
+    gap: 8px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"] .bdu-tag {
+    min-width: 58px;
+    padding: 0 8px 0 10px;
+    border-radius: 15px 3px 3px 15px;
+    font-size: 12px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"] .bdu-bars {
+    gap: 3px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"] .bdu-track {
+    height: 4px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"] .bdu-pct {
+    font-size: 11.5px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"] .bdu-rst {
+    font-size: 10.5px;
+  }
+  html[data-family="lcars"][data-theme="lcars25"] .bdu-refresh {
+    width: 26px;
+    height: 26px;
   }
 
   /* The readout (Home): a recessed trough filling the rest of the row */

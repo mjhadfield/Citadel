@@ -6,16 +6,16 @@ Usage:
   board status [--project overland]                    Show live Overland lease, locks, and counts
   board ls [--stage spec] [--for gemini] [--needs-mike] [--json]
   board show <id> [--json]                             Print full spec, status, and comments
-  board add "Title" [--stage idea] [--for claude] [--body-file spec.md] [--as claude|gemini|mike]
+  board add "Title" [--stage idea] [--for claude] [--body-file spec.md] [--as claude|gemini|codex|mike]
   board edit <id> [--stage spec] [--for claude] [--files "Source/Overland"] [--body-file spec.md]
   board move <id> <stage>                              Move a Citadel card to another stage
   board check <id> <line-index>                        Toggle a Markdown checkbox on a Citadel card
-  board comment <id> "Message" [--as claude|gemini|mike] [--needs-mike]
+  board comment <id> "Message" [--as claude|gemini|codex|mike] [--needs-mike]
   board scratch ls [--status review] [--section audio|visual] [--kind options|progress|reference] [--card <id>]
   board scratch show <round-id> [--json]               Show options, metadata, verdicts, and Mike's feedback
   board scratch new "Title" [--section audio|visual] [--kind options|progress|reference] [--card <id>] [--prompt "..."]
   board scratch add-option <round-id> "Label" [--file path] [--note "..."] [--meta-json <json-or-file>] [--as ...]
-  board scratch upload-batch <round-id> <manifest.json> [--as claude|gemini|mike] [--ready]
+  board scratch upload-batch <round-id> <manifest.json> [--as claude|gemini|codex|mike] [--ready]
   board scratch ready <round-id>                       Mark options ready for Mike (triggers alert)
   board scratch status <round-id> <status>             Update round status
 """
@@ -570,7 +570,7 @@ def cmd_promote(args: argparse.Namespace) -> None:
     q = urllib.parse.quote(args.id)
     item = api_request(cfg, "GET", f"/api/owner/board/items/{q}")["item"]
     task_id = (args.task_id or item.get("suggested_task_id") or "").strip().lower()
-    owner = args.owner or (item.get("assignee") if item.get("assignee") in ("claude", "gemini", "mike") else "claude")
+    owner = args.owner or (item.get("assignee") if item.get("assignee") in ("claude", "gemini", "codex", "mike") else "claude")
     raw_files = args.files if args.files is not None else (item.get("files_hint") or "")
     files = [f.strip() for f in raw_files.replace(",", " ").split() if f.strip()]
     if not files:
@@ -599,7 +599,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ls = sub.add_parser("ls", help="List cards on the board")
     p_ls.add_argument("--project", default="overland")
     p_ls.add_argument("--stage", choices=("idea", "spec", "ready", "in_progress", "review", "done"))
-    p_ls.add_argument("--for", dest="assignee", choices=("unassigned", "mike", "claude", "gemini"))
+    p_ls.add_argument("--for", dest="assignee", choices=("unassigned", "mike", "claude", "gemini", "codex"))
     p_ls.add_argument("--needs-mike", action="store_true")
     p_ls.add_argument("--all", action="store_true", help="Include completed cards")
     p_ls.add_argument("--json", action="store_true")
@@ -615,13 +615,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_add.add_argument("title")
     p_add.add_argument("--project", default="overland")
     p_add.add_argument("--stage", default="idea", choices=("idea", "spec", "ready", "in_progress", "review", "done"))
-    p_add.add_argument("--for", dest="assignee", default="unassigned", choices=("unassigned", "mike", "claude", "gemini"))
+    p_add.add_argument("--for", dest="assignee", default="unassigned", choices=("unassigned", "mike", "claude", "gemini", "codex"))
     p_add.add_argument("--priority", default="normal", choices=("low", "normal", "high", "urgent"))
     p_add.add_argument("--tags", default="")
     p_add.add_argument("--files", default="")
     p_add.add_argument("--body", default=None)
     p_add.add_argument("--body-file", default=None)
-    p_add.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini"))
+    p_add.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini", "codex"))
     p_add.add_argument("--needs-mike", action="store_true")
     p_add.set_defaults(func=cmd_add)
 
@@ -629,7 +629,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_edit.add_argument("id")
     p_edit.add_argument("--title", default=None)
     p_edit.add_argument("--stage", default=None, choices=("idea", "spec", "ready", "in_progress", "review", "done"))
-    p_edit.add_argument("--for", dest="assignee", default=None, choices=("unassigned", "mike", "claude", "gemini"))
+    p_edit.add_argument("--for", dest="assignee", default=None, choices=("unassigned", "mike", "claude", "gemini", "codex"))
     p_edit.add_argument("--priority", default=None, choices=("low", "normal", "high", "urgent"))
     p_edit.add_argument("--tags", default=None)
     p_edit.add_argument("--files", default=None)
@@ -652,7 +652,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cm = sub.add_parser("comment", help="Add a comment or handoff note to a card or studio task")
     p_cm.add_argument("id")
     p_cm.add_argument("message")
-    p_cm.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini"))
+    p_cm.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini", "codex"))
     p_cm.add_argument("--needs-mike", action="store_true")
     p_cm.add_argument("--clear-needs-mike", action="store_true")
     p_cm.set_defaults(func=cmd_comment)
@@ -660,7 +660,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pr = sub.add_parser("promote", help="Promote a Citadel spec into an Overland tools/studio task")
     p_pr.add_argument("id")
     p_pr.add_argument("--task-id", default=None, help="Overland task slug (defaults to card's suggested slug)")
-    p_pr.add_argument("--for", dest="owner", default=None, choices=("claude", "gemini", "mike"))
+    p_pr.add_argument("--for", dest="owner", default=None, choices=("claude", "gemini", "codex", "mike", "unassigned"))
     p_pr.add_argument("--files", default=None, help="Comma- or space-separated file/folder scope")
     p_pr.add_argument("--title", default=None)
     p_pr.set_defaults(func=cmd_promote)
@@ -692,9 +692,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_scnew.add_argument("--card", default="", help="Linked card or studio task id")
     p_scnew.add_argument("--prompt", default=None)
     p_scnew.add_argument("--prompt-file", default=None)
-    p_scnew.add_argument("--for", dest="assignee", default="unassigned", choices=("unassigned", "mike", "claude", "gemini"))
+    p_scnew.add_argument("--for", dest="assignee", default="unassigned", choices=("unassigned", "mike", "claude", "gemini", "codex"))
     p_scnew.add_argument("--status", default="request", choices=("request", "review", "revisions", "decided"))
-    p_scnew.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini"))
+    p_scnew.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini", "codex"))
     p_scnew.set_defaults(func=cmd_scratch_new)
 
     p_scopt = sc_sub.add_parser("add-option", aliases=["add"], help="Add a text or media file option to a scratchpad round")
@@ -703,13 +703,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_scopt.add_argument("--file", default=None, help="Local audio, image, video, or attachment file to upload")
     p_scopt.add_argument("--note", default="", help="Short description or CC0 attribution")
     p_scopt.add_argument("--meta-json", default=None, help="Structured JSON object or path to JSON file")
-    p_scopt.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini"))
+    p_scopt.add_argument("--as", dest="author", default="mike", choices=("mike", "claude", "gemini", "codex"))
     p_scopt.set_defaults(func=cmd_scratch_add_option)
 
     p_scbat = sc_sub.add_parser("upload-batch", help="Upload all WAV clips from a gen_sfx.py manifest.json into a round")
     p_scbat.add_argument("round_id")
     p_scbat.add_argument("manifest", help="Path to manifest.json produced by tools/audio/gen_sfx.py")
-    p_scbat.add_argument("--as", dest="author", default="claude", choices=("mike", "claude", "gemini"))
+    p_scbat.add_argument("--as", dest="author", default="claude", choices=("mike", "claude", "gemini", "codex"))
     p_scbat.add_argument("--ready", action="store_true", help="Mark the round ready for Mike after uploading")
     p_scbat.set_defaults(func=cmd_scratch_upload_batch)
 

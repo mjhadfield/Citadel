@@ -7,7 +7,7 @@ import { esc, ico, ago, toast } from './util.js';
 
 const API = '/api/owner/board/agents';
 const STATE_LABEL = { working: 'Working', recent: 'Idle', ended: 'Ended' };
-const AGENT_LABEL = { claude: 'Claude', gemini: 'Gemini' };
+const AGENT_LABEL = { claude: 'Claude', gemini: 'Gemini', codex: 'Codex' };
 const agentName = a => AGENT_LABEL[a] || a;
 // Claude gold, Gemini blue (Mike, 2026-12-18): .bd-agent--<id> in board.css.
 const agentTag = a => `<b class="bd-agent bd-agent--${esc(a)}">${esc(agentName(a))}</b>`;
@@ -118,9 +118,7 @@ export function renderFilterBar(chipsEl) {
   chipsEl.innerHTML = `
     <span class="bd-chips__set">${Object.keys(AGENT_LABEL).map(id =>
       chip(`data-bd-ag-agent="${id}"`, agentName(id), shown.filter(s => s.agent === id).length, agentFilter.has(id), ` bd-ag-chip--${id}`)).join('')}</span>
-    ${chip('data-bd-ag-filter="working"', 'Working now', all.filter(s => s.state === 'working' && (showSub || s.kind === 'session')).length, workingOnly)}
-    ${chip('data-bd-ag-filter="renders"', 'With renders', all.filter(s => s.n_images && (showSub || s.kind === 'session')).length, withRenders)}
-    ${chip('data-bd-ag-filter="sub"', 'Subagents', all.filter(s => s.kind === 'subagent').length, showSub)}
+    <span class="bd-chips__set">${chip('data-bd-ag-filter="working"', 'Working now', all.filter(s => s.state === 'working' && (showSub || s.kind === 'session')).length, workingOnly)}${chip('data-bd-ag-filter="renders"', 'With renders', all.filter(s => s.n_images && (showSub || s.kind === 'session')).length, withRenders)}${chip('data-bd-ag-filter="sub"', 'Subagents', all.filter(s => s.kind === 'subagent').length, showSub)}</span>
     ${behind ? '<span class="bd-stat">Reading older sessions…</span>' : ''}`;
 }
 
