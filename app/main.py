@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 
-from . import api_board, api_content, api_maintenance, api_music, api_news, api_owner, api_padd, api_screens, auth, autostart as _autostart, board_studio as _board_studio, config, content, coverart, db, google_calendar, logbook, machines, maintenance, monitor, musicbrainz, netlog, notify, padd as _padd, procs, seed, state
+from . import api_board, api_content, api_maintenance, api_music, api_news, api_owner, api_padd, api_screens, auth, autostart as _autostart, board_agents as _board_agents, board_studio as _board_studio, config, content, coverart, db, google_calendar, logbook, machines, maintenance, monitor, musicbrainz, netlog, notify, padd as _padd, procs, seed, state
 from .health import Health
 from .music import store as music_store
 from .music.rotator import Rotator
@@ -134,6 +134,7 @@ async def lifespan(app: FastAPI):
     app.state.volume = _volume.Volume(goxlr=app.state.goxlr)    # the header's GoXLR volume buttons; mutes them once per boot
     app.state.push = _push.PushService(health, mon, machine_watch)
     app.state.board_watcher = _board_studio.BoardWatcher()
+    app.state.agent_watcher = _board_agents.AgentWatcher()  # the Unreal page's Agents tab (app/board_agents.py)
     app.state.autostart = _autostart.Autostart(health)    # starts the Autostart projects once per boot (app/autostart.py)
     music_store.learn_secrets()
     google_calendar.learn_secrets()
@@ -146,6 +147,7 @@ async def lifespan(app: FastAPI):
     await app.state.volume.start()
     await app.state.push.start()
     await app.state.board_watcher.start()
+    await app.state.agent_watcher.start()
     await app.state.autostart.start()
     watcher = asyncio.create_task(_watch_units(app), name="unit-watcher")
 
@@ -161,6 +163,7 @@ async def lifespan(app: FastAPI):
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
         await app.state.autostart.stop()
+        await app.state.agent_watcher.stop()
         await app.state.board_watcher.stop()
         await app.state.push.stop()
         await app.state.volume.stop()

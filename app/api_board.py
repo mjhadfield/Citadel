@@ -1,6 +1,8 @@
 """Project Board API routes (Unreal / Overland trial, owner-only)."""
 from __future__ import annotations
 
+import asyncio
+
 from typing import Any, Literal
 from urllib.parse import quote, unquote
 
@@ -8,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import auth, board, board_scratch, board_studio, notify
+from . import auth, board, board_agents, board_scratch, board_studio, notify
 
 router = APIRouter(prefix="/api/owner/board", dependencies=[Depends(auth.require_owner)])
 
@@ -440,3 +442,34 @@ async def get_scratch_option_file(option_id: str, download: bool = False):
         media_type=mime,
         headers=_scratch_file_headers(filename, inline=inline and not download),
     )
+
+
+# ---- Agents tab (app/board_agents.py): Overland agents' sessions, read from their transcripts ----
+
+@router.get("/agents/sessions")
+async def get_agent_sessions(days: int = 30):
+    res = await asyncio.to_thread(board_agents.ingest)   # catch up first, so a scratch copy without the watcher works
+    sessions = await asyncio.to_thread(board_agents.list_sessions, max(1, min(days, 3650)))
+    return {"sessions": sessions, "behind": res["behind"]}
+
+
+@router.get("/agents/sessions/{session_id}/events")
+async def get_agent_events(session_id: str, after: int = 0, before: int = 0, limit: int = 300):
+    try:
+        return await asyncio.to_thread(board_agents.get_events, session_id, after=after, before=before, limit=limit)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+
+@router.get("/agents/images")
+async def get_agent_images(limit: int = 60):
+    return {"images": await asyncio.to_thread(board_agents.recent_images, limit)}
+
+
+@router.get("/agents/images/{event_id}")
+async def get_agent_image(event_id: int):
+    try:
+        path, mime = board_agents.resolve_image(event_id)
+    except (LookupError, ValueError):
+        raise HTTPException(404, "That image was not found.") from None
+    return FileResponse(path, media_type=mime, headers=_scratch_file_headers(path.name, inline=True))

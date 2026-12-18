@@ -4,6 +4,7 @@
 // Never call window.confirm() or window.prompt() (inline armed buttons & forms instead).
 import * as api from './api.js';
 import * as scratch from './board-scratch.js';
+import * as agents from './board-agents.js';
 import { $, esc, ico, safeUrl, ago, toast } from './util.js';
 
 const API = '/api/owner/board';
@@ -40,7 +41,7 @@ What this feature achieves and why.
 `;
 
 let active = false, started = false, mounted = false;
-let viewMode = 'board';         // 'board' | 'scratch' | 'completed'
+let viewMode = 'board';         // 'board' | 'scratch' | 'agents' | 'completed'
 let mobileStage = loadPref(STORAGE_MOBILE_STAGE, STAGES.map(s => s.id), 'idea');
 
 let boardData = null;
@@ -190,8 +191,23 @@ export function onView(v) {
         if (reloadBoard) loadBoard({ quiet: true });
       },
     });
+    agents.init({
+      getItems: itemsList,
+      isActive: () => active && viewMode === 'agents',
+      openCard: id => {
+        const item = findItem(id);
+        viewMode = item?.stage === 'done' ? 'completed' : 'board';
+        selectItem(id);
+      },
+      renderMarkdown,
+      onChange: () => {
+        renderBar();
+        if (viewMode === 'agents') { renderFilters(); renderMain(); }
+      },
+    });
     bindEvents();
     scratch.bindEvents(root);
+    agents.bindEvents(root);
     api.subscribe(() => {
       if (active) {
         loadBoard({ quiet: true });
@@ -203,11 +219,16 @@ export function onView(v) {
         if (viewMode === 'scratch' && !scratch.isTypingInScratch()) scratch.load({ quiet: true });
       }
     }, '/api/owner/events', ['board']);
+    api.subscribe(() => {
+      if (active && viewMode === 'agents') agents.load({ quiet: true });
+    }, () => {}, '/api/owner/events', ['agents']);
   }
   if (active && !was) {
     loadBoard();
     if (viewMode === 'scratch') scratch.load();
+    if (viewMode === 'agents') agents.load();
   }
+  if (!active && was) agents.onHidden();
 }
 
 function isEditingInView() {
@@ -342,6 +363,7 @@ function renderBar() {
   const scBadge = scReview
     ? `<span class="bd-cnt bd-cnt--warn" title="${scReview} ready for your review">${scReview}</span>`
     : (scOpen ? `<span class="bd-cnt">${scOpen}</span>` : '');
+  const agWorking = agents.getCounts().working;
   const tab = (id, label) => `<button class="bd-tab" type="button" role="tab" data-bd-view="${id}" aria-selected="${viewMode === id}">${label}</button>`;
   $('#bd-bar', root).innerHTML = `
     <div class="bd-bar__left">
@@ -349,6 +371,7 @@ function renderBar() {
       <div class="bd-tabs" role="tablist" aria-label="Board view">
         ${tab('board', 'Board')}
         ${tab('scratch', `Scratchpad ${scBadge}`)}
+        ${tab('agents', `Agents${agWorking ? ` <span class="bd-cnt bd-cnt--live" title="${agWorking} working now">${agWorking}</span>` : ''}`)}
         ${tab('completed', `Completed <span class="bd-cnt">${doneCnt}</span>`)}
       </div>
     </div>
@@ -383,12 +406,16 @@ function renderFilters() {
   if (el.dataset.for !== viewMode) {
     el.dataset.for = viewMode;
     el.innerHTML = `
-      <input class="bd-input bd-search" type="search" id="bd-search" placeholder="Find…" aria-label="Find a card" value="${esc(viewMode === 'board' ? query : doneQuery)}">
+      <input class="bd-input bd-search" type="search" id="bd-search" placeholder="Find…" aria-label="${viewMode === 'agents' ? 'Find a session' : 'Find a card'}" value="${esc(viewMode === 'board' ? query : viewMode === 'agents' ? agents.getQuery() : doneQuery)}">
       <div class="bd-chips" id="bd-chips"></div>`;
   }
   const el2 = $('#bd-chips', root);
   if (viewMode === 'scratch') {
     scratch.renderFilterBar(el2, $('#bd-search', root));
+    return;
+  }
+  if (viewMode === 'agents') {
+    agents.renderFilterBar(el2);
     return;
   }
   if (viewMode === 'completed') {
@@ -406,7 +433,7 @@ function renderFilters() {
     <span class="bd-chips__set">${AREAS.filter(a => areaFilter.has(a) || open.some(i => i.area === a)).map(a =>
       chip(`data-bd-area="${a}"`, a, count(byArea, i => i.area === a), areaFilter.has(a))).join('')}</span>
     <span class="bd-chips__set">${AGENTS.filter(([id]) => agentFilter.has(id) || open.some(i => agentOf(i) === id)).map(([id, label]) =>
-      chip(`data-bd-agent="${id}"`, label, count(byAgent, i => agentOf(i) === id), agentFilter.has(id))).join('')}</span>
+      chip(`data-bd-agent="${id}"`, label, count(byAgent, i => agentOf(i) === id), agentFilter.has(id), id === 'claude' || id === 'gemini' ? ` bd-ag-chip--${id}` : '')).join('')}</span>
     ${chip('data-bd-needs-mike', 'Needs Mike', count(openItems('mike'), needsMike), needsMikeOnly, ' bd-btn--warn')}
     ${isFiltered() ? '<button class="bd-link" type="button" data-bd-clear>Clear filters</button>' : ''}`;
 }
@@ -517,6 +544,7 @@ function renderMain() {
     return;
   }
   if (viewMode === 'completed') { el.innerHTML = renderCompleted(); return; }
+  if (viewMode === 'agents') { agents.renderInto(el); return; }
 
   const items = openItems();
   el.innerHTML = `<div class="bd-kanban">${STAGES.map(s => {
@@ -1064,6 +1092,7 @@ function bindEvents() {
     if (viewBtn) {
       viewMode = viewBtn.dataset.bdView;
       if (viewMode === 'scratch') scratch.load();
+      if (viewMode === 'agents') agents.load(); else agents.onHidden();
       render();
       return;
     }
@@ -1243,6 +1272,7 @@ function bindEvents() {
   root.addEventListener('input', e => {
     if (e.target.id === 'bd-search') {
       if (viewMode === 'scratch') return;
+      if (viewMode === 'agents') { agents.setQuery(e.target.value); renderMain(); return; }
       if (viewMode === 'completed') doneQuery = e.target.value; else query = e.target.value;
       renderFilters();
       renderStagePills();
@@ -1403,12 +1433,15 @@ function bindEvents() {
     if (!active) return;
     if (e.key === 'Escape') {
       if (scratch.closeLightbox()) return;
+      if (agents.closeLightbox()) return;
       if (reviewModal) { reviewModal = null; renderReviewModal(); }
       else if (selectedId) closeDrawer();
     } else if (scratch.hasLightbox() && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
       scratch.stepLightbox(e.key === 'ArrowRight' ? 1 : -1);
     } else if (viewMode === 'scratch' && scratch.handleKeydown(e)) {
+      return;
+    } else if (viewMode === 'agents' && agents.handleKeydown(e)) {
       return;
     } else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-bd-card]')) {
       e.preventDefault();

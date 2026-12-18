@@ -44,3 +44,8 @@ def padd() -> None:
 def board() -> None:
     """Project Board or Overland studio state changed: open Unreal/Board screens re-fetch."""
     bus.publish("board", {})
+
+
+def agents() -> None:
+    """An Overland agent's transcript grew (app/board_agents.py): an open Agents tab re-fetches."""
+    bus.publish("agents", {})

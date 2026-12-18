@@ -34,6 +34,9 @@ MUSIC_DB = Path(_env("HUB_MUSIC_DB", str(PROJECTS_DIR / "MusicDatabase" / "data"
 HOUSE_DB = Path(_env("HUB_HOUSE_DB", str(PROJECTS_DIR / "HomeImprovements" / "data" / "house.sqlite")))
 POKER_DB = Path(_env("HUB_POKER_DB", str(PROJECTS_DIR / "PokerCompanion" / "data" / "poker.sqlite")))
 OVERLAND_DIR = Path(_env("HUB_OVERLAND_DIR", str(PROJECTS_DIR / "Overland")))
+# Claude Code and Antigravity (Gemini) session transcripts, read (never written) by the Unreal page's Agents tab (app/board_agents.py).
+CLAUDE_PROJECTS_DIR = Path(_env("HUB_CLAUDE_PROJECTS_DIR", str(Path.home() / ".claude" / "projects")))
+GEMINI_BRAIN_DIR = Path(_env("HUB_GEMINI_BRAIN_DIR", str(Path.home() / ".gemini" / "antigravity" / "brain")))
 # Test/dev switch: widgets are registered but never fetch (no network, no external services).
 NO_FETCH = _env("HUB_NO_FETCH") == "1"
 DISK_SERVER_URL = _env("HUB_DISK_SERVER_URL", "http://127.0.0.1:8765/disks.json")
