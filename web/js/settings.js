@@ -139,6 +139,7 @@ const LINK_VIEWS = [
   ['for_ai', 'Use as Odysseus view'], ['for_house', 'Use as House view'], ['for_casino', 'Use as Casino view'],
   ['for_labels', 'Use as Labels view'], ['for_holodeck', 'Use as Holodeck view'], ['for_lab', 'Use as HomeLab view'],
   ['for_sensors', 'Use as Fleet view'], ['for_vitals', 'Use as Vitals view'], ['for_mtg', 'Use as MTG view'],
+  ['for_starbridge', 'Use as StarBridge view'],
 ];
 
 function linkForm(l = {}) {
@@ -1530,6 +1531,7 @@ panel.addEventListener('click', e => {
       break;
     case 'use-theme': {
       setTheme(d.id, cfg.appearance.styles); pushLookSync(); render();
+      api.post('/api/owner/theme/sync-hardware', { family: familyOf(d.id) }).catch(() => {});
       const g = activeSyncGroup();
       toast(g ? `Theme synced across ${g}` : 'Theme set for this device'); break;
     }
@@ -1818,7 +1820,7 @@ panel.addEventListener('submit', e => {
   const f = e.target, kind = f.dataset.form;
   if (kind === 'link') {
     const body = { name: val(f, 'name'), subtitle: val(f, 'subtitle'), url: val(f, 'url'), icon: val(f, 'icon'), health_url: val(f, 'health_url') || null,
-      is_primary: on(f, 'is_primary'), show_guest: on(f, 'show_guest'), tier: on(f, 'more') ? 'more' : 'main', pinned: on(f, 'pinned'), for_media: on(f, 'for_media'), for_music: on(f, 'for_music'), for_sql: on(f, 'for_sql'), for_ai: on(f, 'for_ai'), for_house: on(f, 'for_house'), for_casino: on(f, 'for_casino'), for_labels: on(f, 'for_labels'), for_holodeck: on(f, 'for_holodeck'), for_lab: on(f, 'for_lab'), for_sensors: on(f, 'for_sensors'), for_vitals: on(f, 'for_vitals'), for_mtg: on(f, 'for_mtg') };
+      is_primary: on(f, 'is_primary'), show_guest: on(f, 'show_guest'), tier: on(f, 'more') ? 'more' : 'main', pinned: on(f, 'pinned'), for_media: on(f, 'for_media'), for_music: on(f, 'for_music'), for_sql: on(f, 'for_sql'), for_ai: on(f, 'for_ai'), for_house: on(f, 'for_house'), for_casino: on(f, 'for_casino'), for_labels: on(f, 'for_labels'), for_holodeck: on(f, 'for_holodeck'), for_lab: on(f, 'for_lab'), for_sensors: on(f, 'for_sensors'), for_vitals: on(f, 'for_vitals'), for_mtg: on(f, 'for_mtg'), for_starbridge: on(f, 'for_starbridge') };
     const id = f.dataset.id;
     run(async () => { await (id ? api.put(`/api/owner/links/${id}`, body) : api.post('/api/owner/links', body)); editing = null; }, 'Link saved');
   } else if (kind === 'profile-create') {

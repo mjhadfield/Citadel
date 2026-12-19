@@ -127,7 +127,7 @@ def links_state(health: Health, guest_only: bool = False) -> list[dict[str, Any]
             "for_ai": bool(r["for_ai"]), "for_house": bool(r["for_house"]), "for_casino": bool(r["for_casino"]),
             "for_labels": bool(r["for_labels"]), "for_holodeck": bool(r["for_holodeck"]),
             "for_lab": bool(r["for_lab"]), "for_sensors": bool(r["for_sensors"]), "for_vitals": bool(r["for_vitals"]),
-            "for_mtg": bool(r["for_mtg"]),
+            "for_mtg": bool(r["for_mtg"]), "for_starbridge": bool(r["for_starbridge"]),
             "up": (h["ok"] if h else None),   # None = no health check configured / not probed yet
         })
     return out

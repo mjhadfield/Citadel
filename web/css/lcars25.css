@@ -271,7 +271,8 @@
     gap: 12px;
   }
   html[data-family="lcars"][data-theme="lcars25"][data-page="listen"] .top__ctx,
-  html[data-family="lcars"][data-theme="lcars25"][data-page="unreal"] .top__ctx {
+  html[data-family="lcars"][data-theme="lcars25"][data-page="unreal"] .top__ctx,
+  html[data-family="lcars"][data-theme="lcars25"][data-page="starbridge"] .top__ctx {
     flex: none;
   }
   html[data-family="lcars"][data-theme="lcars25"] .top__page {

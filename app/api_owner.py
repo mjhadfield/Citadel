@@ -450,6 +450,188 @@ async def put_controls_order(request: Request):
     return {"ok": True, "order": controls.save_order(body.order)}
 
 
+# ---- Rig page (app/rig.py; PC cooling & RGB via OpenLinkHub, CoolerControl, and OpenRGB) --------------
+
+@router.get("/rig")
+async def get_rig(request: Request):
+    """Live snapshot of Corsair iCUE LINK fans/pump, GPU fans, RGB zones, live FX engine, and K100 profiles."""
+    from . import rig
+    return await rig.snapshot(request.app.state.rig, fx=request.app.state.rig_fx)
+
+
+@router.post("/rig/preset")
+async def post_rig_preset(request: Request):
+    """Apply a unified cooling preset (Quiet, Balanced, Performance) across iCUE LINK and GPU."""
+    from pydantic import ValidationError
+    from . import rig
+    try:
+        body = rig.PresetIn.model_validate(await request.json())
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(422, f"Not a cooling preset: {e}") from None
+    try:
+        return await rig.apply_preset(request.app.state.rig, body)
+    except rig.Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.post("/rig/cooling/link")
+async def post_rig_link_cooling(request: Request):
+    """Switch a Corsair iCUE LINK channel (or all channels) to a profile or manual duty %."""
+    from pydantic import ValidationError
+    from . import rig
+    try:
+        body = rig.LinkCoolingIn.model_validate(await request.json())
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(422, f"Not a LINK cooling command: {e}") from None
+    try:
+        return await rig.set_link_cooling(request.app.state.rig, body)
+    except rig.Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.post("/rig/cooling/gpu")
+async def post_rig_gpu_cooling(request: Request):
+    """Switch a GPU fan channel (or all GPU fans) to a CoolerControl profile or manual fixed duty %."""
+    from pydantic import ValidationError
+    from . import rig
+    try:
+        body = rig.GpuCoolingIn.model_validate(await request.json())
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(422, f"Not a GPU cooling command: {e}") from None
+    try:
+        return await rig.set_gpu_cooling(request.app.state.rig, body)
+    except LookupError as e:
+        raise HTTPException(404, str(e).capitalize()) from None
+    except rig.Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.post("/rig/rgb")
+async def post_rig_rgb(request: Request):
+    """Set colour, brightness, mode, or power on all RGB devices or one specific zone."""
+    from pydantic import ValidationError
+    from . import rig
+    try:
+        body = rig.RgbIn.model_validate(await request.json())
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(422, f"Not an RGB command: {e}") from None
+    try:
+        return await rig.set_rgb(request.app.state.rig, body, fx=request.app.state.rig_fx)
+    except LookupError as e:
+        raise HTTPException(404, str(e).capitalize()) from None
+    except rig.Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.post("/rig/fx")
+async def post_rig_fx(request: Request):
+    """Adjust speed/brightness or stop the active multi-layer RGB compositor."""
+    from pydantic import ValidationError
+    from . import rig
+    try:
+        body = rig.FxCommandIn.model_validate(await request.json())
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(422, f"Not an FX command: {e}") from None
+    return await rig.control_fx(request.app.state.rig_fx, body)
+
+
+@router.post("/rig/keyboard/profile")
+async def post_rig_keyboard_profile(request: Request):
+    """Switch the active Corsair K100 keyboard profile in OpenLinkHub."""
+    from pydantic import ValidationError
+    from . import rig
+    try:
+        body = rig.KeyboardProfileIn.model_validate(await request.json())
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(422, f"Not a keyboard profile: {e}") from None
+    try:
+        return await rig.set_keyboard_profile(request.app.state.rig, body)
+    except rig.Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.post("/rig/profiles")
+async def post_rig_profile(request: Request):
+    """Save the current live lighting OR cooling state as a named profile."""
+    from pydantic import ValidationError
+    from . import rig
+    try:
+        body = rig.RigProfileCreateIn.model_validate(await request.json())
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(422, f"Not a Rig profile: {e}") from None
+    try:
+        return await rig.create_profile(request.app.state.rig, body)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    except rig.Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.post("/rig/profiles/{kind}/{pid}/apply")
+async def post_rig_profile_apply(kind: Literal["lighting", "cooling"], pid: str, request: Request):
+    """Apply a saved lighting or cooling profile without touching the other."""
+    from . import rig
+    try:
+        return await rig.apply_profile(request.app.state.rig, kind, pid, fx=request.app.state.rig_fx)
+    except LookupError as e:
+        raise HTTPException(404, str(e).capitalize()) from None
+    except rig.Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.put("/rig/profiles/{kind}/{pid}")
+async def put_rig_profile(kind: Literal["lighting", "cooling"], pid: str, request: Request):
+    """Update a saved lighting or cooling profile with the current live state."""
+    from pydantic import ValidationError
+    from . import rig
+    try:
+        raw = await request.body()
+        body = rig.RigProfileUpdateIn.model_validate(await request.json() if raw.strip() else {})
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(422, f"Not a Rig profile update: {e}") from None
+    try:
+        return await rig.update_profile(request.app.state.rig, kind, pid, body)
+    except LookupError as e:
+        raise HTTPException(404, str(e).capitalize()) from None
+    except rig.Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
+@router.delete("/rig/profiles/{kind}/{pid}")
+async def delete_rig_profile(kind: Literal["lighting", "cooling"], pid: str):
+    """Delete a saved lighting or cooling profile."""
+    from . import rig
+    try:
+        return rig.delete_profile(kind, pid)
+    except LookupError as e:
+        raise HTTPException(404, str(e).capitalize()) from None
+
+
+@router.post("/rig/profiles/import-cue")
+async def post_rig_import_cue(request: Request):
+    """Import a Corsair iCUE .cueprofile XML file as a saved Lighting profile (never touches cooling)."""
+    from . import rig
+    ctype = (request.headers.get("content-type") or "").lower()
+    filename = "iCUE Theme"
+    if "multipart/form-data" in ctype:
+        form = await request.form()
+        up = form.get("file")
+        if up is None or not hasattr(up, "read"):
+            raise HTTPException(422, "Attach a .cueprofile file")
+        filename = str(getattr(up, "filename", None) or filename)
+        raw = await up.read()
+    else:
+        from urllib.parse import unquote
+        raw = await request.body()
+        filename = unquote(request.headers.get("x-filename") or filename)
+    try:
+        return await rig.import_cueprofile(request.app.state.rig, raw, filename=filename, fx=request.app.state.rig_fx)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    except rig.Unavailable as e:
+        raise HTTPException(503, str(e)) from None
+
+
 # ---- project control ---------------------------------------------------------------------------
 
 def _project(slug: str, *, enabled_only: bool = True) -> dict[str, Any]:
@@ -511,7 +693,7 @@ def _link_cfg(r: sqlite3.Row) -> dict[str, Any]:
             "for_casino": bool(r["for_casino"]), "for_labels": bool(r["for_labels"]),
             "for_holodeck": bool(r["for_holodeck"]), "for_lab": bool(r["for_lab"]),
             "for_sensors": bool(r["for_sensors"]), "for_vitals": bool(r["for_vitals"]),
-            "for_mtg": bool(r["for_mtg"])}
+            "for_mtg": bool(r["for_mtg"]), "for_starbridge": bool(r["for_starbridge"])}
 
 
 def _project_cfg(r: sqlite3.Row) -> dict[str, Any]:
@@ -710,6 +892,15 @@ def _apply_for_mtg(con: sqlite3.Connection, link_id: Any, for_mtg: bool) -> None
     con.execute("UPDATE links SET for_mtg = 1 WHERE id = ?", (link_id,))
 
 
+def _apply_for_starbridge(con: sqlite3.Connection, link_id: Any, for_starbridge: bool) -> None:
+    """Same idea as _apply_for_labels, for the StarBridge page's iframe (StarBridge, :8780)."""
+    if not for_starbridge:
+        con.execute("UPDATE links SET for_starbridge = 0 WHERE id = ?", (link_id,))
+        return
+    con.execute("UPDATE links SET for_starbridge = 0 WHERE id != ?", (link_id,))
+    con.execute("UPDATE links SET for_starbridge = 1 WHERE id = ?", (link_id,))
+
+
 def _apply_page(con: sqlite3.Connection, slug: str, column: str, on: bool | None) -> None:
     """A project as the Companion (for_music) or SQL DB (for_sql) page's source. One source per page across links
     and projects together, so choosing a project here takes the job from whichever link or project had it."""
@@ -742,6 +933,7 @@ async def create_link(body: schemas.LinkIn, request: Request):
         _apply_for_sensors(con, cur.lastrowid, body.for_sensors)
         _apply_for_vitals(con, cur.lastrowid, body.for_vitals)
         _apply_for_mtg(con, cur.lastrowid, body.for_mtg)
+        _apply_for_starbridge(con, cur.lastrowid, body.for_starbridge)
     notify.config()
     asyncio.create_task(request.app.state.health.sweep_now())
     return {"id": cur.lastrowid}
@@ -773,6 +965,7 @@ async def update_link(link_id: int, body: schemas.LinkIn, request: Request):
             _apply_for_sensors(con, link_id, body.for_sensors)
             _apply_for_vitals(con, link_id, body.for_vitals)
             _apply_for_mtg(con, link_id, body.for_mtg)
+            _apply_for_starbridge(con, link_id, body.for_starbridge)
     if not n:
         raise HTTPException(404, "no such link")
     notify.config()
@@ -1198,6 +1391,60 @@ async def put_sync_look(group: str, body: schemas.SyncLookIn):
         raise HTTPException(422, str(exc))
     notify.config()
     return saved
+
+
+class _ThemeHardwareSyncIn(BaseModel):
+    family: Literal["citadel", "lcars", "borg"]
+
+
+_THEME_AUDIO_PROFILE: dict[str, str] = {
+    "citadel": "Citadel",
+    "lcars": "LCARS",
+    "borg": "Borg",
+}
+
+
+@router.post("/theme/sync-hardware")
+async def post_theme_sync_hardware(body: _ThemeHardwareSyncIn, request: Request):
+    """Switch Rig lighting and GoXLR audio profiles to match the chosen Citadel theme family."""
+    import asyncio
+    from . import rig
+    from .goxlr import Unavailable as GoXlrUnavailable
+
+    fam = body.family
+
+    async def _sync_rig() -> str | None:
+        try:
+            return await rig.sync_theme_lighting(request.app.state.rig, fam, fx=request.app.state.rig_fx)
+        except (LookupError, rig.Unavailable) as e:
+            log.debug("theme hardware sync (rig %s): %s", fam, e)
+            return None
+
+    async def _sync_audio() -> str | None:
+        gx = request.app.state.goxlr
+        if not gx.configured:
+            return None
+        want = _THEME_AUDIO_PROFILE.get(fam)
+        if not want:
+            return None
+        try:
+            serial, mixer, status = await gx.mixer()
+            known = (status.get("files") or {}).get("profiles") or []
+            target = next((p for p in known if p.lower() == want.lower()), None)
+            if not target:
+                return None
+            # LoadProfileColours copies only LED colours/styles from the profile file on disk,
+            # leaving motorized faders, volumes, routing, and mic settings untouched.
+            await gx.command(serial, {"LoadProfileColours": target})
+            return target
+        except GoXlrUnavailable as e:
+            log.debug("theme hardware sync (audio %s): %s", fam, e)
+            return None
+
+    rig_res, audio_res = await asyncio.gather(_sync_rig(), _sync_audio(), return_exceptions=True)
+    rig_pid = None if isinstance(rig_res, Exception) else rig_res
+    audio_prof = None if isinstance(audio_res, Exception) else audio_res
+    return {"ok": True, "family": fam, "rig": rig_pid, "audio": audio_prof}
 
 
 @router.put("/profiles/{profile_id}")

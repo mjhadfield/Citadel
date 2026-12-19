@@ -70,6 +70,14 @@ HA_TOKEN_FILE = Path(_env("HUB_HA_TOKEN_FILE", str(Path.home() / ".config" / "ho
 FCM_KEY_FILE = Path(_env("HUB_FCM_KEY_FILE", str(Path.home() / ".config" / "citadel" / "fcm-service-account.json")))
 # ZebraLab on this PC (PADD's "Send to ZebraLab" bridge for dropped PDFs and images). None under HUB_NO_FETCH.
 ZEBRALAB_URL = (_env("HUB_ZEBRALAB_URL", None if NO_FETCH else "http://127.0.0.1:8710") or "").rstrip("/")
+# Local PC cooling & RGB daemons for the Rig page (app/rig.py). All disabled under HUB_NO_FETCH so tests and
+# scratch copies never touch real fans or lighting hardware.
+OPENLINKHUB_URL = (_env("HUB_OPENLINKHUB_URL", None if NO_FETCH else "http://127.0.0.1:27003") or "").rstrip("/")
+COOLERCONTROL_URL = (_env("HUB_COOLERCONTROL_URL", None if NO_FETCH else "http://127.0.0.1:11987") or "").rstrip("/")
+COOLERCONTROL_TOKEN_FILE = Path(_env("HUB_COOLERCONTROL_TOKEN_FILE", str(Path.home() / ".config" / "citadel" / "coolercontrol-token")))
+OPENRGB_HOST = _env("HUB_OPENRGB_HOST", None if NO_FETCH else "127.0.0.1")
+OPENRGB_PORT = int(_env("HUB_OPENRGB_PORT", "6742"))
+OPENLINKHUB_OPENRGB_PORT = int(_env("HUB_OPENLINKHUB_OPENRGB_PORT", "6743"))
 
 
 def ensure_dirs() -> None:

@@ -22,12 +22,14 @@ DEFAULT_PROJECTS = Path.home() / "Projects"
 SKIP_NAMES = {"demo.html", "demo.css", "demo.js"}
 
 TARGETS: dict[str, str] = {
+    "orion": "Orion/web/vendor/citadel-kit",
     "holodeck": "Holodeck/web/vendor/citadel-kit",
     "zebralab": "ZebraLab/web/vendor/citadel-kit",
     "homeimprovements": "HomeImprovements/web/vendor/citadel-kit",
     "fleet": "Fleet/web/vendor/citadel-kit",
     "vitals": "Vitals/web/vendor/citadel-kit",
     "mtg": "MTGCompanion/web/vendor/citadel-kit",
+    "starbridge": "StarBridge/web/vendor/citadel-kit",
     "music-site": "MusicDatabase/site/vendor/citadel-kit",
     "music-explore": "MusicDatabase/etl/explore/vendor/citadel-kit",
     "music-maintenance": "MusicDatabase/etl/maintenance/vendor/citadel-kit",

@@ -140,8 +140,8 @@ def test_default_groups(owner_client):
     assert [g["label"] for g in nav["groups"]] == ["Command", "Science", "Engineering"]
     groups = {p["id"]: p["group"] for p in nav["pages"]}
     assert [i for i in ids(nav["pages"]) if groups[i] == "command"] == ["sensors", "news", "music", "schedule", "padd", "vitals"]       # Fleet, News, Companion, Schedule, PADD, Vitals
-    assert [i for i in ids(nav["pages"]) if groups[i] == "science"] == ["listen", "media", "casino", "holodeck", "mtg", "unreal"]
-    assert [i for i in ids(nav["pages"]) if groups[i] == "engineering"] == ["labels", "house", "lab", "controls", "routines", "ai"]
+    assert [i for i in ids(nav["pages"]) if groups[i] == "science"] == ["listen", "media", "casino", "holodeck", "mtg", "unreal", "starbridge"]
+    assert [i for i in ids(nav["pages"]) if groups[i] == "engineering"] == ["labels", "house", "lab", "controls", "rig", "routines", "ai", "orion"]
     assert groups["home"] == groups["curate"] == groups["settings"] == ""
     assert state_nav(owner_client)["groups"] == nav["groups"]
 
@@ -150,8 +150,8 @@ def test_a_set_saved_before_groups_keeps_its_order_within_the_default_groups(own
     db.put_settings(navigation.KEY, {"pages": [{"id": i, "label": "", "phone": True, "rail": True} for i in
                                                ["news", "media", "music", "listen", "casino", "ai", "house", "stats", "labels", "holodeck"]]})
     order = ids(state_nav(owner_client)["pages"])
-    assert order == ["home", "news", "music", "sensors", "schedule", "padd", "vitals", "media", "listen", "casino", "holodeck", "mtg", "unreal", "ai", "house", "labels",
-                     "lab", "controls", "routines", "curate", "audio", "settings"]
+    assert order == ["home", "news", "music", "sensors", "schedule", "padd", "vitals", "media", "listen", "casino", "holodeck", "mtg", "unreal", "starbridge", "ai", "house", "labels",
+                     "lab", "controls", "rig", "routines", "orion", "curate", "audio", "settings"]
 
 
 def test_moving_a_page_to_another_group_and_ungrouping(owner_client):

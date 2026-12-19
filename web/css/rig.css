@@ -1,0 +1,266 @@
+/* The Rig page (#view-rig, web/js/rig.js): unified PC cooling (Corsair iCUE LINK + RTX 3080 Ti via CoolerControl)
+   and RGB lighting (OpenLinkHub + OpenRGB). Built strictly from theme tokens so Citadel, LCARS, LCARS 25, Borg,
+   and custom Day/Night styles all apply cleanly.
+   Everything is .rg* / [data-rg-*]; never reuse [data-act] or [data-date]. */
+
+#view-rig.is-active { display: block; }
+.rg { --rg-c: var(--accent); --rg-on: var(--bg); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+html[data-family="lcars"] .rg .card { --rg-c: var(--lc-c); --rg-on: var(--lc-on); }
+html[data-family="borg"] .rg { --rg-c: var(--brg-node); --rg-on: var(--brg-on); }
+
+/* Fixed 1440p/2560p layout scrolls the Rig body under the top bar */
+@media (min-width: 1800px) and (min-height: 860px) {
+  #view-rig.is-active { display: flex; flex-direction: column; min-height: 0; }
+  #view-rig > .rg { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .rg-top, .rg-profiles, .rg-warn { flex: none; }
+  .rg-grid { flex: 1; min-height: 0; overflow: auto; align-content: start; padding: 0 6px 4px 0; scrollbar-width: thin; }
+}
+
+/* ---- top bar: temps + unified cooling presets + daemon shortcuts ---- */
+.rg-top {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px;
+}
+.rg-temps { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rg-stat {
+  display: inline-flex; align-items: baseline; gap: 7px; height: 34px; padding: 0 12px;
+  background: var(--surface); border: 1px solid var(--edge);
+  font: 600 11px/32px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--silver-mute);
+}
+.rg-stat b { color: var(--silver-hi); font-size: 13px; font-variant-numeric: tabular-nums; }
+.rg-stat--hot { border-color: var(--bad); }
+.rg-stat--hot b { color: var(--bad); }
+.rg-stat--warm b { color: var(--warn); }
+
+.rg-presets { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rg-preset, .rg-btn {
+  display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; cursor: pointer; white-space: nowrap;
+  font: 600 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--silver-mute);
+  background: var(--surface); border: 1px solid var(--edge); text-decoration: none;
+}
+.rg-preset .i, .rg-btn .i { width: 13px; height: 13px; }
+.rg-preset:hover:not(:disabled), .rg-btn:hover:not(:disabled) { color: var(--silver-hi); border-color: var(--edge-strong); }
+.rg-preset.is-active, .rg-btn.is-active { color: var(--rg-on); background: var(--rg-c); border-color: var(--rg-c); }
+.rg-btn--danger.is-armed { color: #fff; background: var(--bad); border-color: var(--bad); }
+.rg-preset:disabled, .rg-btn:disabled { opacity: .45; cursor: default; }
+
+.rg-badge {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
+  font: 700 10px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--silver-hi); background: var(--surface-2); border: 1px solid var(--edge-strong);
+}
+.rg-badge--accent { color: var(--rg-on); background: var(--rg-c); border-color: var(--rg-c); }
+.rg-badge--warn { color: var(--warn); border-color: var(--warn); }
+
+.rg-warn {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 14px;
+  background: color-mix(in srgb, var(--warn) 10%, var(--surface)); border: 1px solid var(--warn);
+  font: 12px/1.4 var(--font-mono); color: var(--silver-hi);
+}
+
+/* ---- saved Rig profiles bar ---- */
+.rg-profiles {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px;
+  padding: 10px 12px; background: var(--surface); border: 1px solid var(--edge); min-width: 0;
+}
+.rg-profiles__list { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.rg-profiles__acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.rg-prof {
+  display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--edge); color: var(--silver);
+  font: 600 12px/1 var(--font-sans); max-width: 100%;
+}
+.rg-prof:hover { color: var(--silver-hi); border-color: var(--edge-strong); }
+.rg-prof.is-active {
+  color: var(--silver-hi); border-color: var(--rg-c);
+  background: color-mix(in srgb, var(--rg-c) 16%, var(--surface-2));
+  box-shadow: inset 3px 0 0 0 var(--rg-c);
+}
+.rg-prof__sub {
+  font: 500 10px/1 var(--font-mono); letter-spacing: .04em; color: var(--silver-dim);
+  white-space: nowrap;
+}
+.rg-prof.is-active .rg-prof__sub { color: var(--silver); }
+.rg-prof-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex: none;
+  background: var(--p-col, var(--silver-dim));
+}
+.rg-prof-dot--grad { width: 12px; height: 12px; }
+
+/* ---- live multi-layer FX scene card ---- */
+.rg-fx { display: grid; gap: 10px; }
+.rg-fx__layers { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rg-fx__layer {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px;
+  background: var(--surface-2); border: 1px solid var(--edge);
+  font: 600 10px/1 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--silver);
+}
+.rg-fx__ctrl { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.rg-prof-form { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rg-input {
+  height: 34px; padding: 0 10px; width: 170px; max-width: 100%;
+  font: 500 12px var(--font-sans); color: var(--silver-hi);
+  background: var(--surface-2); border: 1px solid var(--edge-strong);
+}
+.rg-input:focus { outline: 1px solid var(--rg-c); border-color: var(--rg-c); }
+.rg-btn--accent { color: var(--rg-on); background: var(--rg-c); border-color: var(--rg-c); }
+.rg-btn--accent:hover:not(:disabled) { opacity: .9; color: var(--rg-on); }
+
+html[data-family="lcars"] .rg-prof { border-radius: 999px; }
+@media (max-width: 760px) {
+  .rg-profiles__acts { margin-left: 0; width: 100%; }
+  .rg-prof { min-height: 38px; }
+  .rg-input { flex: 1 1 130px; min-height: 38px; }
+}
+
+/* ---- main two-column layout: Cooling (left) + RGB Lighting (right) ---- */
+.rg-grid {
+  display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
+  gap: calc(var(--gap) + 4px); align-items: start; min-width: 0;
+}
+@media (max-width: 1180px) {
+  .rg-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.rg-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); min-width: 0; }
+
+.rg-pane-title {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0;
+  font: 700 11px/1.2 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--silver-mute);
+}
+.rg-pane-title::before { content: "// "; color: var(--rg-c); white-space: pre; }
+.rg-pane-title__left { display: inline-flex; align-items: baseline; gap: 10px; }
+.rg-pane-title__links { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+
+.rg-card { min-width: 0; }
+.rg-card .card__head { gap: 10px; flex-wrap: wrap; }
+.rg-card .card__body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px 16px 16px; min-width: 0; }
+.rg-card__meta { font: 11px/1 var(--font-mono); letter-spacing: .06em; color: var(--silver-dim); margin-left: auto; }
+
+/* ---- bulk override bar inside cooling cards ---- */
+.rg-bulk {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+  padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--edge);
+}
+.rg-bulk__label {
+  font: 600 10px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--silver-mute);
+  white-space: nowrap;
+}
+.rg-bulk__slider { display: flex; align-items: center; gap: 8px; flex: 1 1 160px; min-width: 140px; }
+
+/* ---- fan / pump rows ---- */
+.rg-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.rg-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center;
+  padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--edge); min-width: 0;
+}
+.rg-row.is-manual { border-color: color-mix(in srgb, var(--rg-c) 65%, var(--edge)); }
+.rg-row__info { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.rg-row__name {
+  font: 600 13px/1.2 var(--font-sans); color: var(--silver-hi);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rg-row__rpm {
+  font: 600 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--silver);
+  white-space: nowrap;
+}
+.rg-row__temp {
+  font: 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--silver-dim);
+  white-space: nowrap;
+}
+.rg-row__ctrl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.rg-row__manual {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 10px;
+  padding-top: 6px; border-top: 1px solid var(--edge);
+}
+
+/* ---- form controls ---- */
+.rg-select {
+  height: 30px; padding: 0 8px; max-width: 100%;
+  font: 600 11px var(--font-mono); letter-spacing: .04em;
+  color: var(--silver-hi); background: var(--surface); border: 1px solid var(--edge-strong); cursor: pointer;
+}
+.rg-select:focus { outline: 1px solid var(--rg-c); border-color: var(--rg-c); }
+
+.rg-range {
+  flex: 1 1 110px; min-width: 80px; accent-color: var(--rg-c); cursor: pointer; height: 22px; margin: 0;
+}
+.rg-pct {
+  min-width: 38px; text-align: right;
+  font: 600 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--silver-hi);
+}
+
+/* ---- RGB master console ---- */
+.rg-rgb-master { display: grid; gap: 12px; }
+.rg-rgb-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rg-swatches { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rg-swatch {
+  width: 28px; height: 28px; padding: 0; border-radius: 3px; cursor: pointer;
+  border: 1px solid var(--edge-strong); background: var(--sw, var(--accent));
+  transition: transform .1s ease, border-color .1s ease;
+}
+.rg-swatch:hover { transform: scale(1.08); border-color: var(--silver-hi); }
+
+.rg-picker-wrap {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--edge);
+  font: 600 11px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--silver);
+}
+.rg-picker {
+  width: 22px; height: 22px; padding: 0; border: 0; background: transparent; cursor: pointer;
+}
+.rg-bright-row { display: flex; align-items: center; gap: 10px; }
+
+/* ---- RGB per-zone grid ---- */
+.rg-zones {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); min-width: 0;
+}
+@media (max-width: 680px) {
+  .rg-zones { grid-template-columns: minmax(0, 1fr); }
+}
+
+.rg-zone .card__body { gap: 10px; padding: 12px 14px 14px; }
+.rg-zone.is-off { opacity: .72; }
+.rg-zone__head { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.rg-dot {
+  width: 10px; height: 10px; border-radius: 50%; flex: none;
+  background: var(--z-col, var(--rg-c));
+  box-shadow: 0 0 8px var(--z-col, var(--rg-c));
+}
+.rg-zone.is-off .rg-dot { background: var(--silver-dim); box-shadow: none; }
+.rg-zone__title {
+  margin: 0; font: 600 13px/1.2 var(--font-display); letter-spacing: .04em; text-transform: uppercase;
+  color: var(--silver-hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rg-zone__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rg-zone__row .rg-select { flex: 1 1 110px; min-width: 0; }
+
+/* on/off pill toggle */
+.rg-switch {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 26px; padding: 0 10px;
+  cursor: pointer; font: 700 10px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--silver-mute); background: var(--surface-2); border: 1px solid var(--edge);
+}
+.rg-switch[aria-pressed="true"] {
+  color: var(--rg-on); background: var(--rg-c); border-color: var(--rg-c);
+}
+
+/* ---- K100 compact row ---- */
+.rg-k100 { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.rg-k100__left { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+
+/* ---- LCARS & Borg styling harmony ---- */
+html[data-family="lcars"] .rg-preset,
+html[data-family="lcars"] .rg-btn,
+html[data-family="lcars"] .rg-switch { border-radius: 999px; }
+html[data-family="lcars"] .rg-stat { border-radius: 4px; }
+
+/* ---- phone layout (<= 760px, zero horizontal overflow) ---- */
+@media (max-width: 760px) {
+  .rg-top { gap: 10px; }
+  .rg-temps, .rg-presets { width: 100%; }
+  .rg-preset, .rg-btn { min-height: 40px; padding: 0 12px; }
+  .rg-row { grid-template-columns: minmax(0, 1fr); }
+  .rg-row__ctrl { justify-content: space-between; }
+  .rg-select { height: 36px; }
+  .rg-range { height: 32px; }
+  .rg-switch { min-height: 34px; min-width: 52px; }
+}

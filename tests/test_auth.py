@@ -91,6 +91,7 @@ def test_security_headers(guest_client):
     assert "script-src 'self'" in r.headers["content-security-policy"]
     csp = r.headers["content-security-policy"]
     assert "frame-src 'self' http://192.168.0.70:8096" in csp   # the Settings view frames Citadel's own page; the Media page embeds Jellyfin
+    assert "http://127.0.0.1:20890 http://localhost:20890 https://192.168.0.66:20892" in csp
     assert "frame-ancestors 'self';" in csp                     # only Citadel itself may frame Citadel
     assert r.headers["x-content-type-options"] == "nosniff"
     # API docs are not exposed

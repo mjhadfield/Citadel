@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, field_validator
 
 # Must match the symbols in web/js/icons.js.
 ICONS = ["globe", "film", "router", "disc", "bolt", "play", "term", "chip", "server", "cards", "heart",
-         "news", "cal", "grid", "home", "bin", "star", "radar", "alert", "pin", "wave", "spark", "tool", "spade", "printer", "gamepad", "bulb", "lamp", "alarm", "padd", "unreal"]
+         "news", "cal", "grid", "home", "bin", "star", "radar", "alert", "pin", "wave", "spark", "tool", "spade", "printer", "gamepad", "bulb", "lamp", "fan", "alarm", "padd", "unreal", "starship"]
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,60}$")
 
@@ -62,6 +62,7 @@ class LinkIn(BaseModel):
     for_sensors: bool = False           # same idea, for the Sensors page (Rust Fleet, :8730)
     for_vitals: bool = False            # same idea, for the Vitals page (Vitals, :8740)
     for_mtg: bool = False               # same idea, for the MTG page (MTG Companion, :8750)
+    for_starbridge: bool = False        # same idea, for the StarBridge page (Star Citizen telemetry, :8780)
 
     @field_validator("url")
     @classmethod

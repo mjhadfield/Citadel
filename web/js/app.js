@@ -9,10 +9,12 @@ import * as music from './music.js';
 import * as news from './news.js';
 import * as audio from './audio.js';
 import * as controls from './controls.js';
+import * as rig from './rig.js';
 import * as routines from './routines.js';
 import * as schedule from './schedule.js';
 import * as padd from './padd.js';
 import * as board from './board.js';
+import * as sbBar from './starbridge-bar.js';
 import * as motion from './motion.js';
 import './volume.js';                      // the header's GoXLR volume buttons (Line out, Vinyl)
 
@@ -240,6 +242,8 @@ function tellFrames() {
   if (sensorsSrcSet) postV2(sensorsFrame, sensorsOrigin);
   if (vitalsSrcSet) postV2(vitalsFrame, vitalsOrigin);
   if (mtgSrcSet) postV2(mtgFrame, mtgOrigin);
+  if (orionFrame?.hasAttribute('src')) postV2(orionFrame, orionOrigin);
+  if (starbridgeSrcSet) postV2(starbridgeFrame, starbridgeOrigin);
   if (curateSrcSet) postV2(curateFrame, maintenanceOrigin());
 }
 musicFrame.addEventListener('load', tellFrames);
@@ -271,6 +275,15 @@ function setSqlSrc() {
 // Same "set once" latch again, for the Odysseus page (a link only). Odysseus follows Citadel's light/dark mode
 // too, but only the base mode: it swaps between its own "Citadel" and "Citadel Dark" themes (a local patch on
 // its `local` branch, static/js/theme.js), so it reads ?citadel_theme= and the same message as the other frames.
+const orionFrame = $('#orion-frame');
+const orionLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+const orionOrigin = orionLocal ? 'http://' + location.hostname + ':20890' : 'https://' + location.hostname + ':20892';
+function setOrionSrc() {
+  if (!orionFrame || orionFrame.hasAttribute('src')) return;
+  orionFrame.src = orionOrigin + '/?citadel_mode=' + mode() + '&citadel_theme=' + theme();
+}
+orionFrame?.addEventListener('load', tellFrames);
+
 const aiFrame = $('#ai-frame');
 let aiSrcSet = false, aiOrigin = null;
 function setAiSrc() {
@@ -395,6 +408,22 @@ function setMtgSrc() {
   mtgSrcSet = true;
 }
 mtgFrame.addEventListener('load', tellFrames);
+
+// And for the StarBridge page (StarBridge, :8780 — Star Citizen telemetry cockpit, flight log & capture recorder).
+// Follows Citadel's theme kit v2.
+const starbridgeFrame = $('#starbridge-frame');
+let starbridgeSrcSet = false, starbridgeOrigin = null;
+function setStarbridgeSrc() {
+  if (starbridgeSrcSet) return;
+  const link = state.links.find(l => l.for_starbridge);
+  if (!link) return;
+  const sep = link.url.includes('?') ? '&' : '?';
+  starbridgeFrame.src = `${link.url}${sep}citadel_mode=${mode()}&citadel_theme=${theme()}`;
+  try { starbridgeOrigin = new URL(link.url).origin; } catch { starbridgeOrigin = null; }
+  starbridgeSrcSet = true;
+  sbBar.attach(starbridgeFrame, starbridgeOrigin);   // its tabs and status take the bookmarks' place in the header
+}
+starbridgeFrame.addEventListener('load', tellFrames);
 
 // And for the Casino page (Casino World, a link). A Godot game with its own look, so no theme hand-off.
 const casinoFrame = $('#casino-frame');
@@ -531,9 +560,9 @@ $('#readout').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key 
 // Lazy first-visit loaders for embedded iframes: each sets its src once (never reassigned on later refreshes, so
 // navigating away and back keeps playback/session state), without loading all 10 apps in the background on ?wall#home.
 const FRAME_LOADERS = {
-  media: setMediaSrc, music: setMusicSrc, sql: setSqlSrc, ai: setAiSrc,
+  media: setMediaSrc, music: setMusicSrc, sql: setSqlSrc, ai: setAiSrc, orion: setOrionSrc,
   house: setHouseSrc, labels: setLabelsSrc, holodeck: setHolodeckSrc,
-  lab: setLabSrc, sensors: setSensorsSrc, vitals: setVitalsSrc, mtg: setMtgSrc, casino: setCasinoSrc, curate: setCurateSrc,
+  lab: setLabSrc, sensors: setSensorsSrc, vitals: setVitalsSrc, mtg: setMtgSrc, starbridge: setStarbridgeSrc, casino: setCasinoSrc, curate: setCurateSrc,
 };
 
 const urlParams = new URLSearchParams(location.search);
@@ -671,11 +700,11 @@ async function pollMonitoring() {
 }
 
 // ---- view router (Home / News / Media / Companion / SQL DB / Music / Casino / Odysseus / House / Stats) --------------------------------------------------------------
-const VIEWS = ['home', 'news', 'media', 'music', 'sql', 'listen', 'casino', 'ai', 'house', 'labels', 'holodeck', 'mtg', 'unreal', 'lab', 'sensors', 'vitals', 'controls', 'routines', 'schedule', 'padd', 'curate', 'audio', 'settings'];
+const VIEWS = ['home', 'news', 'media', 'music', 'sql', 'listen', 'casino', 'ai', 'orion', 'house', 'labels', 'holodeck', 'mtg', 'unreal', 'starbridge', 'lab', 'sensors', 'vitals', 'controls', 'rig', 'routines', 'schedule', 'padd', 'curate', 'audio', 'settings'];
 // While an embedded page is showing, the phone keyboard shrinks the screen (interactive-widget=resizes-content) rather
 // than sliding over it, so the pinned page (dashboard.css, .main:has(...)) ends just above the keyboard and a chat box
 // at the bottom of it stays visible. Only on those pages: Home, News and Music keep the browser's default.
-const FRAME_VIEWS = ['media', 'music', 'sql', 'casino', 'ai', 'house', 'labels', 'holodeck', 'mtg', 'lab', 'sensors', 'vitals', 'curate', 'settings'];
+const FRAME_VIEWS = ['media', 'music', 'sql', 'casino', 'ai', 'orion', 'house', 'labels', 'holodeck', 'mtg', 'starbridge', 'lab', 'sensors', 'vitals', 'curate', 'settings'];
 const viewportMeta = $('meta[name="viewport"]');
 const VIEWPORT = viewportMeta.content;
 // Settings opens inside the dashboard, framed like the embedded pages (it's Citadel's own page, same origin). It loads
@@ -740,6 +769,7 @@ function route() {
   news.onView(v);                                   // the News page (news.js) loads its own stories when shown
   audio.onView(v);                                  // the Audio page (audio.js): the GoXLR, through the hub
   controls.onView(v);                               // the Controls page (controls.js): Home Assistant lights & scenes
+  rig.onView(v);                                    // the Rig page (rig.js): PC cooling & RGB (OpenLinkHub, CoolerControl, OpenRGB)
   routines.onView(v);                               // the Routines page (routines.js): Home Assistant's routine times
   schedule.onView(v);                               // the Unified Schedule page (schedule.js): Calendar, Gigs, F1, Bins, Releases, Vinyl, House, Poker
   padd.onView(v);                                   // the PADD page (padd.js): cross-device Dropzone, Notes & Checklists, HA Shopping list
@@ -1014,6 +1044,9 @@ document.addEventListener('theme:change', e => {
   if (isDropOpen(styleBar)) { styleBar.classList.remove('is-opening'); renderStyles(); placeStyles(); }
   if (e.detail?.user) {
     pushLookSync({ mode: e.detail.mode, theme: e.detail.theme, style: e.detail.style });
+    if (e.detail.what === 'theme') {
+      api.post('/api/owner/theme/sync-hardware', { family: e.detail.family }).catch(() => {});
+    }
   }
 });
 phone.addEventListener('change', () => { alertsDrawer(false); moreSheet(false); placeLcars(); });
@@ -1350,7 +1383,7 @@ function unloadFrames() {
   });
   mediaSrcSet = musicSrcSet = curateSrcSet = sqlSrcSet = aiSrcSet = houseSrcSet
     = labelsSrcSet = holodeckSrcSet = labSrcSet = sensorsSrcSet = vitalsSrcSet
-    = mtgSrcSet = casinoSrcSet = false;
+    = mtgSrcSet = starbridgeSrcSet = casinoSrcSet = false;
 }
 
 function updateDeviceBadge() {

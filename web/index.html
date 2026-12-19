@@ -14,10 +14,12 @@
 <link rel="stylesheet" href="/static/css/news.css">
 <link rel="stylesheet" href="/static/css/audio.css">
 <link rel="stylesheet" href="/static/css/controls.css">
+<link rel="stylesheet" href="/static/css/rig.css">
 <link rel="stylesheet" href="/static/css/routines.css">
 <link rel="stylesheet" href="/static/css/schedule.css">
 <link rel="stylesheet" href="/static/css/padd.css">
 <link rel="stylesheet" href="/static/css/board.css">
+<link rel="stylesheet" href="/static/css/starbridge.css">
 <link rel="stylesheet" href="/static/css/lcars.css">
 <link rel="stylesheet" href="/static/css/lcars25.css">
 <link rel="stylesheet" href="/static/css/borg.css">
@@ -41,12 +43,15 @@
     <a href="#holodeck" data-view="holodeck" data-group="science" title="Holodeck"><svg class="i"><use href="#i-gamepad"/></svg><span class="rail__label">Holodeck</span></a>
     <a href="#mtg" data-view="mtg" data-group="science" title="MTG Companion"><svg class="i"><use href="#i-cards"/></svg><span class="rail__label">MTG</span></a>
     <a href="#unreal" data-view="unreal" data-group="science" title="Unreal"><svg class="i"><use href="#i-unreal"/></svg><span class="rail__label">Unreal</span></a>
+    <a href="#starbridge" data-view="starbridge" data-group="science" title="StarBridge"><svg class="i"><use href="#i-starship"/></svg><span class="rail__label">StarBridge</span></a>
     <a href="#labels" data-view="labels" data-group="engineering" title="Labels"><svg class="i"><use href="#i-printer"/></svg><span class="rail__label">Labels</span></a>
     <a href="#house" data-view="house" data-group="engineering" title="House"><svg class="i"><use href="#i-tool"/></svg><span class="rail__label">House</span></a>
     <a href="#lab" data-view="lab" data-group="engineering" title="HomeLab"><svg class="i"><use href="#i-bulb"/></svg><span class="rail__label">HomeLab</span></a>
     <a href="#controls" data-view="controls" data-group="engineering" title="Controls"><svg class="i"><use href="#i-lamp"/></svg><span class="rail__label">Controls</span></a>
+    <a href="#rig" data-view="rig" data-group="engineering" title="Rig (PC Cooling & RGB)"><svg class="i"><use href="#i-fan"/></svg><span class="rail__label">Rig</span></a>
     <a href="#routines" data-view="routines" data-group="engineering" title="Routines"><svg class="i"><use href="#i-alarm"/></svg><span class="rail__label">Routines</span></a>
     <a href="#ai" data-view="ai" data-group="engineering" title="Odysseus"><svg class="i"><use href="#i-spark"/></svg><span class="rail__label">Odysseus</span></a>
+    <a href="#orion" data-view="orion" data-group="engineering" title="Orion"><svg class="i"><use href="#i-spark"/></svg><span class="rail__label">Orion</span></a>
     <span class="spacer"></span>
     <a href="#curate" data-view="curate" data-group="ops" title="Curate (Music Maintenance)"><svg class="i"><use href="#i-tag"/></svg><span class="rail__label">Curate</span></a>
     <a href="#audio" data-view="audio" data-group="ops" title="Audio (GoXLR)"><svg class="i"><use href="#i-mixer"/></svg><span class="rail__label">Audio</span></a>
@@ -56,7 +61,7 @@
   <main class="main">
     <header class="top">
       <div class="top__brand"><button class="top__logo" type="button" data-alerts-toggle aria-expanded="false" aria-controls="alerts" aria-label="Reminders" title="Reminders"><svg class="i"><use href="#i-logo"/></svg><span class="top__badge" id="alerts-count" hidden></span></button><span class="wordmark">Citadel</span><span class="hud" id="host-label"></span></div>
-      <div class="top__mid"><div class="top__ctx" id="top-ctx" hidden><span class="top__page" id="top-page"></span><span class="top__src" id="top-src"></span><span class="top__acts" id="top-acts" hidden><button class="btn top__act" type="button" data-frame-reload title="Reload"><svg class="i"><use href="#i-refresh"/></svg><span>Reload</span></button><button class="btn top__act" type="button" data-frame-open title="Open in a new tab"><svg class="i"><use href="#i-ext"/></svg><span>New tab</span></button></span></div><nav class="shortcuts" id="shortcuts" aria-label="Bookmarks" hidden></nav><div class="bmbar" id="bm-bar" hidden></div><dl class="readout" id="readout" role="button" tabindex="0" aria-label="Monitoring" title="Monitoring"></dl><section class="mu-bar" id="mu-bar" aria-label="Now playing"></section><section class="bd-usage-bar" id="bd-usage-bar" aria-label="Agent usage windows"></section></div>
+      <div class="top__mid"><div class="top__ctx" id="top-ctx" hidden><span class="top__page" id="top-page"></span><span class="top__src" id="top-src"></span><span class="top__acts" id="top-acts" hidden><button class="btn top__act" type="button" data-frame-reload title="Reload"><svg class="i"><use href="#i-refresh"/></svg><span>Reload</span></button><button class="btn top__act" type="button" data-frame-open title="Open in a new tab"><svg class="i"><use href="#i-ext"/></svg><span>New tab</span></button></span></div><nav class="shortcuts" id="shortcuts" aria-label="Bookmarks" hidden></nav><div class="bmbar" id="bm-bar" hidden></div><dl class="readout" id="readout" role="button" tabindex="0" aria-label="Monitoring" title="Monitoring"></dl><section class="mu-bar" id="mu-bar" aria-label="Now playing"></section><section class="bd-usage-bar" id="bd-usage-bar" aria-label="Agent usage windows"></section><section class="sb-bar" id="sb-bar" aria-label="StarBridge"></section></div>
       <div class="top__right"><a class="btn btn--icon top__settings" href="#settings" aria-label="Settings"><svg class="i"><use href="#i-gear"/></svg></a><span class="vol-group" id="vol-group" hidden></span><div class="bmbar volbar" id="vol-bar" hidden></div><span class="look-group" id="look-group"><button class="btn look-btn" type="button" data-mode-toggle aria-label="Switch to Day" title="Switch to Day"><svg class="i"><use href="#i-sun"/></svg><span class="look-btn__word">Day</span></button><button class="btn look-btn" type="button" data-theme-menu aria-haspopup="menu" aria-expanded="false" aria-controls="style-bar" aria-label="Theme" title="Theme"><svg class="i"><use href="#i-palette"/></svg><span class="look-btn__word">Theme</span><svg class="i look-btn__chev"><use href="#i-down"/></svg></button></span><div class="bmbar stylebar" id="style-bar" hidden></div><span class="hud hud--plain badge-role"><button class="dot-toggle" id="gaming-toggle" type="button" aria-pressed="false" aria-label="Toggle Gaming Mode" title="Connecting… — click for Gaming Mode"><span class="dot" id="conn-dot"></span></button><span id="device-label">Owner device</span></span></div>
     </header>
     <section class="view is-active" id="view-home" data-view="home">
@@ -77,6 +82,9 @@
     <section class="view" id="view-casino" data-view="casino" aria-label="Casino">
       <div class="frame-shell"><iframe id="casino-frame" title="Casino World" allow="autoplay; fullscreen" allowfullscreen></iframe></div>
     </section>
+    <section class="view" id="view-orion" data-view="orion" aria-label="Orion">
+      <div class="frame-shell"><iframe id="orion-frame" title="Orion" allow="fullscreen" allowfullscreen></iframe></div>
+    </section>
     <section class="view" id="view-ai" data-view="ai" aria-label="Odysseus">
       <div class="frame-shell"><iframe id="ai-frame" title="Odysseus" allow="autoplay; fullscreen" allowfullscreen></iframe></div>
     </section>
@@ -92,6 +100,9 @@
     <section class="view" id="view-mtg" data-view="mtg" aria-label="MTG Companion">
       <div class="frame-shell"><iframe id="mtg-frame" title="MTG Companion" allow="fullscreen" allowfullscreen></iframe></div>
     </section>
+    <section class="view" id="view-starbridge" data-view="starbridge" aria-label="StarBridge">
+      <div class="frame-shell"><iframe id="starbridge-frame" title="StarBridge" allow="fullscreen" allowfullscreen></iframe></div>
+    </section>
     <section class="view" id="view-lab" data-view="lab" aria-label="HomeLab">
       <div class="frame-shell"><iframe id="lab-frame" title="Home Assistant" allow="fullscreen" allowfullscreen></iframe></div>
     </section>
@@ -102,6 +113,7 @@
       <div class="frame-shell"><iframe id="vitals-frame" title="Vitals" allow="camera; fullscreen" allowfullscreen></iframe></div>
     </section>
     <section class="view" id="view-controls" data-view="controls" aria-label="Controls"></section>
+    <section class="view" id="view-rig" data-view="rig" aria-label="Rig"></section>
     <section class="view" id="view-routines" data-view="routines" aria-label="Routines"></section>
     <section class="view" id="view-schedule" data-view="schedule" aria-label="Schedule"></section>
     <section class="view" id="view-padd" data-view="padd" aria-label="PADD"></section>

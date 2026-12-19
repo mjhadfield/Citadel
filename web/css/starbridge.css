@@ -1,0 +1,29 @@
+/* ---- StarBridge page's header strip (#sb-bar, web/js/starbridge-bar.js) ----
+   Replaces the bookmarks bar on #starbridge desktop, as #mu-bar does on #listen and #bd-usage-bar on #unreal:
+   StarBridge's tabs on the left, its link and ship status on the right. Phones keep the page's own top bar. */
+.sb-bar { display: none; }
+@media (min-width: 761px) {
+  html[data-page="starbridge"] .top__mid > .shortcuts { display: none; }
+  html[data-page="starbridge"] .sb-bar:not(:empty) {
+    flex: 1 1 auto; min-width: 0; height: 42px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 2px;
+  }
+  .sbh-tabs { flex: none; display: flex; align-items: center; gap: 8px; }
+  .sbh-tab { padding: 0 14px; font: inherit; cursor: pointer; }
+  .sbh-tab[aria-current="page"] { color: var(--silver-hi); border-color: var(--accent); background: var(--accent-wash); }
+  .sbh-status { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; overflow: hidden; }
+  .sbh-chip {
+    flex: none; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
+    font: 600 11.5px/1 var(--font-display); letter-spacing: .08em; text-transform: uppercase; white-space: nowrap;
+    color: var(--silver); border: 1px solid var(--edge);
+  }
+  .sbh-chip--ship { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 24px; color: var(--silver-hi); }
+  .sbh-chip--rec { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 50%, var(--edge)); }
+  .sbh-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--silver-mute); flex: none; }
+  .sbh-dot--ok { background: var(--ok); }
+  .sbh-dot--warn { background: var(--warn); }
+  .sbh-dot--bad { background: var(--bad); }
+  .sbh-dot--pulse { animation: sbh-pulse 1s steps(2, jump-none) infinite; }
+  @container topmid (max-width: 720px) { .sbh-chip--ship { display: none; } }
+}
+@keyframes sbh-pulse { 50% { opacity: .25; } }

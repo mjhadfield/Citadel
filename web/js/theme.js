@@ -116,22 +116,22 @@ export function applySpec(spec = storedSpec(), m = mode(), t = theme()) {
   root.classList.toggle('no-glow', !h.glow);
 }
 
-const changed = (user = false) => document.dispatchEvent(new CustomEvent('theme:change', {
-  detail: { mode: mode(), theme: theme(), family: family(), style: style(), user },
+const changed = (user = false, what = 'sync') => document.dispatchEvent(new CustomEvent('theme:change', {
+  detail: { mode: mode(), theme: theme(), family: family(), style: style(), user, what },
 }));
 
 // Other pages on this origin (Settings iframe, open tabs) follow changes straight away.
 addEventListener('storage', e => {
   if (e.key !== null && ![MODE_KEY, THEME_KEY, STYLE_KEY, SPEC_KEY].includes(e.key)) return;
   applySpec();
-  changed(false);
+  changed(false, 'sync');
 });
 
 /** Switch this device between Day and Night. */
 export function setMode(m) {
   store.set(MODE_KEY, m === 'day' ? 'day' : 'night');
   applySpec();
-  changed(true);
+  changed(true, 'mode');
 }
 
 /** Switch this device's theme ('citadel' | 'lcars' | 'lcars25' | 'borg').
@@ -162,7 +162,7 @@ export function setTheme(themeId, customs = []) {
   store.set(SPEC_KEY, nextSpec ? JSON.stringify(nextSpec) : null);
   rememberFamilyStyle(nextFam, nextStyleKey);
   applySpec();
-  changed(true);
+  changed(true, 'theme');
 }
 
 /** Switch this device's style within the current theme's family.
@@ -178,7 +178,7 @@ export function setStyle(styleId, customs = [], user = true) {
   store.set(SPEC_KEY, spec ? JSON.stringify(spec) : null);
   rememberFamilyStyle(fam, resolvedKey);
   applySpec();
-  changed(user);
+  changed(user, 'style');
 }
 
 /** Apply a server-synced {mode, theme, style} update from a profile's look sync group without echoing back. */

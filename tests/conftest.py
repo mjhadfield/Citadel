@@ -20,6 +20,7 @@ os.environ["HUB_AGY_BIN"] = os.path.join(_TMP, "no-agy-bin")                    
 os.environ["HUB_BACKUP_STATUS"] = os.path.join(_TMP, "no-backup-status.json")   # never read the real Phoenix backup's status
 os.environ["HUB_BACKUP_UNIT"] = "none"                                          # and never start the real backup
 os.environ["HUB_HA_TOKEN_FILE"] = os.path.join(_TMP, "no-ha-token")                # never speak on the real Echos
+os.environ["HUB_COOLERCONTROL_TOKEN_FILE"] = os.path.join(_TMP, "no-cc-token")    # never touch live GPU fan control from tests
 os.environ["HUB_FCM_KEY_FILE"] = os.path.join(_TMP, "no-fcm-key.json")             # never send real FCM pushes from tests
 # Make sure no real secrets/settings leak into tests via the environment.
 for var in ("BINS_UPRN", "DIARY_ICAL_URL", "JELLYFIN_URL", "HUB_SECRET"):
